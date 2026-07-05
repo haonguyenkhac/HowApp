@@ -1,0 +1,815 @@
+package com.example.howapp.viewmodel
+
+import android.bluetooth.BluetoothDevice
+import android.content.SharedPreferences
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import com.example.howapp.data.*
+import com.example.howapp.utils.CultivationUtils
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+import java.text.SimpleDateFormat
+import java.time.LocalDateTime
+import java.time.Period
+import java.util.*
+
+enum class StatPeriod { DAY, WEEK, MONTH, YEAR }
+
+class CultivationViewModel(
+    private val prefs: SharedPreferences,
+    val healthManager: HealthManager,
+    private val bleManager: BleManager
+) : ViewModel() {
+
+    private val _uiState = MutableStateFlow(CultivationUiState())
+    val uiState: StateFlow<CultivationUiState> = _uiState.asStateFlow()
+
+    init {
+        loadDataFromPrefs()
+        setupBleListeners()
+        checkHealthPermissions()
+        refreshEnvironmentalContext()
+    }
+
+    private fun loadDataFromPrefs() {
+        var level = prefs.getInt("CURRENT_LEVEL", 0)
+        val totalExp = prefs.getFloat("TOTAL_EXP", 0f)
+        
+        // MIGRATION: Nếu là người chơi cũ chưa có CURRENT_LEVEL, tính toán từ EXP
+        if (level == 0) {
+            level = if (totalExp < 1f) 1 else (kotlin.math.sqrt(totalExp.toDouble())).toInt().coerceAtLeast(1)
+            prefs.edit().putInt("CURRENT_LEVEL", level).apply()
+        }
+
+        _uiState.value = _uiState.value.copy(
+            level = level,
+            totalExp = totalExp,
+            expGoal = (level * level * 100f).coerceAtLeast(100f),
+            userName = prefs.getString("USER_NAME", "Đạo Hữu") ?: "Đạo Hữu",
+            
+            statSTR = prefs.getFloat("STAT_STR", 10f),
+            statDEX = prefs.getFloat("STAT_DEX", 10f),
+            statCON = prefs.getFloat("STAT_CON", 10f),
+            statINT = prefs.getFloat("STAT_INT", 10f),
+            statWIS = prefs.getFloat("STAT_WIS", 10f),
+            statWIL = prefs.getFloat("STAT_WIL", 10f),
+            statCHA = prefs.getFloat("STAT_CHA", 10f),
+            statLUK = prefs.getFloat("STAT_LUK", 10f),
+            statPER = prefs.getFloat("STAT_PER", 10f),
+            statRES = prefs.getFloat("STAT_RES", 10f),
+            
+            accumulatedQi = QiType.entries.associateWith { 
+                prefs.getFloat("ACCUMULATED_QI_${it.name}", 0f)
+            },
+            
+            yinEnergy = prefs.getFloat("YIN_ENERGY", 0f),
+            yangEnergy = prefs.getFloat("YANG_ENERGY", 0f),
+            
+            steps = prefs.getInt("REAL_STEPS", 0),
+            heartRate = prefs.getInt("REAL_HR", 0),
+            calories = prefs.getFloat("REAL_CALORIES", 0f),
+            spo2 = prefs.getInt("REAL_SPO2", 0),
+            distance = prefs.getFloat("REAL_DISTANCE", 0f).toDouble(),
+            elevation = prefs.getFloat("REAL_ELEVATION", 0f).toDouble(),
+            sleepMinutes = prefs.getInt("REAL_SLEEP", 0),
+            activeMinutes = prefs.getInt("REAL_ACTIVE_MINUTES", 0),
+            stressLevel = prefs.getInt("REAL_STRESS", 0),
+            vitality = prefs.getInt("REAL_VITALITY", 0),
+            heartRateMax = prefs.getInt("REAL_HR_MAX", 0),
+            heartRateMin = prefs.getInt("REAL_HR_MIN", 0),
+            syncMode = prefs.getInt("SYNC_MODE", 0),
+            avatarUri = prefs.getString("USER_AVATAR", "") ?: "",
+            bleAuthKey = prefs.getString("BLE_AUTH_KEY", "") ?: "",
+            selectedBleDeviceAddress = prefs.getString("BLE_DEVICE_ADDR", "") ?: ""
+        )
+        updateCultivationPath()
+    }
+
+    private fun refreshEnvironmentalContext() {
+        viewModelScope.launch {
+            val weather = healthManager.fetchCurrentWeather()
+            _uiState.value = _uiState.value.copy(currentWeather = weather)
+        }
+    }
+
+    private fun updateCultivationPath() {
+        val s = _uiState.value
+        val yin = s.yinEnergy
+        val yang = s.yangEnergy
+        val total = yin + yang
+        if (total == 0f) return
+
+        val diff = Math.abs(yin - yang)
+        val balance = diff / total
+        
+        val newPath = when {
+            // Song Tu (Song Tu - Primordial Chaos): Cả 2 đều cao và cân bằng
+            yin > 500 && yang > 500 && balance < 0.1f -> CultivationPath.CHAOS
+            
+            // Ma Đạo (Demonic): Lệch pha nặng hoặc Stress quá cao/Mất ngủ nặng
+            balance > 0.5f || s.stressLevel > 70 || s.sleepMinutes < 240 -> CultivationPath.DEMONIC
+            
+            // Tiên Đạo (Orthodox): Cân bằng và tâm cảnh bình ổn
+            balance < 0.2f && s.stressLevel < 40 -> CultivationPath.ORTHODOX
+            
+            // Mặc định dựa trên năng lượng chủ đạo
+            else -> if (yin > yang) CultivationPath.DEMONIC else CultivationPath.ORTHODOX
+        }
+        _uiState.value = _uiState.value.copy(currentPath = newPath)
+    }
+
+    private fun setupBleListeners() {
+        val discoveredDevices = mutableSetOf<BluetoothDevice>()
+        bleManager.onDeviceDiscovered = { device ->
+            discoveredDevices.add(device)
+            _uiState.value = _uiState.value.copy(discoveredDevices = discoveredDevices.toList())
+        }
+        bleManager.onConnectionStateChanged = { state ->
+            _uiState.value = _uiState.value.copy(connectionState = state)
+        }
+    }
+
+    fun triggerSync() {
+        if (_uiState.value.syncMode == 0) {
+            syncHealthConnectData()
+        }
+    }
+
+    private fun syncHealthConnectData() {
+        _uiState.value = _uiState.value.copy(isSyncing = true)
+        viewModelScope.launch {
+            val result = healthManager.fetchHealthData()
+            val hourlySteps = healthManager.fetchHourlySteps()
+            val hourlySPO2 = healthManager.fetchHourlySPO2()
+            val hourlyStress = healthManager.fetchHourlyStress()
+            
+            if (result != null) {
+                _uiState.value = _uiState.value.copy(
+                    hourlySteps = hourlySteps,
+                    hourlySPO2 = hourlySPO2,
+                    hourlyStress = hourlyStress
+                )
+                processRpgCultivationWithHistory(hourlySteps, result)
+            }
+            _uiState.value = _uiState.value.copy(isSyncing = false)
+        }
+    }
+
+    fun dismissSyncMessage() {
+        _uiState.value = _uiState.value.copy(syncMessage = null)
+    }
+
+    private fun processRpgCultivationWithHistory(
+        hourlySteps: List<com.example.howapp.data.HourlyStepsData>,
+        summary: com.example.howapp.data.HealthDataResult
+    ) {
+        val todayStr = SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()).format(Date())
+        val lastSyncDate = prefs.getString("LAST_SYNC_DATE", "")
+        val isNewDay = todayStr != lastSyncDate
+        
+        val editor = prefs.edit()
+        val hourlyDeltaMap = mutableMapOf<Int, Int>()
+        var totalAddedSteps = 0
+        
+        hourlySteps.forEach { data ->
+            val key = "HOURLY_STEPS_${data.hour}"
+            val oldHourSteps = if (isNewDay) 0 else prefs.getInt(key, 0)
+            val delta = (data.steps - oldHourSteps).coerceAtLeast(0)
+            if (delta > 0) {
+                hourlyDeltaMap[data.hour] = delta
+                totalAddedSteps += delta
+                editor.putInt(key, data.steps)
+            }
+        }
+
+        if (totalAddedSteps == 0 && !isNewDay) {
+            _uiState.value = _uiState.value.copy(syncMessage = "Thiên địa bình lặng, chưa có linh khí mới để luyện hóa.")
+            updateInstantStats(summary, todayStr)
+            return
+        }
+
+        var addedSTR = 0f
+        var addedDEX = 0f
+        var addedINT = 0f
+        var addedCON = 0f
+        var addedWIS = 0f
+        var addedWIL = 0f
+        var addedCHA = 0f
+        var addedPER = 0f
+        var addedRES = 0f
+        var addedLUK = 0f
+        
+        var addedYin = 0f
+        var addedYang = 0f
+        val absorbedQi = mutableMapOf<QiType, Float>()
+
+        hourlyDeltaMap.forEach { (hour, delta) ->
+            val historicalWeather = healthManager.getWeatherForHour(hour)
+            val qi = CultivationUtils.determineQiType(hour, historicalWeather)
+            val amount = delta * 0.001f
+            
+            absorbedQi[qi] = (absorbedQi[qi] ?: 0f) + amount
+            if (CultivationUtils.isYang(hour)) addedYang += amount else addedYin += amount
+            
+            when (qi) {
+                QiType.WOOD -> { 
+                    addedDEX += amount * 0.5f 
+                    addedCHA += amount * 0.2f 
+                }
+                QiType.FIRE -> { 
+                    addedSTR += amount * 0.8f 
+                    addedPER += amount * 0.4f 
+                }
+                QiType.WATER -> { 
+                    addedCON += amount * 0.6f 
+                    addedRES += amount * 0.3f 
+                }
+                QiType.METAL -> { 
+                    addedINT += amount * 0.5f 
+                    addedWIL += amount * 0.3f 
+                }
+                QiType.EARTH -> { 
+                    addedWIS += amount * 0.4f 
+                    addedLUK += amount * 0.1f
+                    addedCON += amount * 0.2f 
+                }
+                else -> {}
+            }
+        }
+
+        // Logic giấc ngủ & Tĩnh dưỡng (Master Design 2.2)
+        val oldSleep = if (isNewDay) 0 else prefs.getInt("REAL_SLEEP", 0)
+        val addedSleep = (summary.sleepDurationMinutes - oldSleep).coerceAtLeast(0)
+        if (addedSleep > 0) {
+            addedCON += addedSleep * 0.005f  // Deep Sleep bồi bổ Căn Cơ
+            addedINT += addedSleep * 0.003f  // REM Sleep bồi bổ Thần Thức
+            addedWIS += addedSleep * 0.002f  // Sleep Duration tăng Ngộ Tính
+            absorbedQi[QiType.WATER] = (absorbedQi[QiType.WATER] ?: 0f) + addedSleep * 0.01f
+        }
+
+        if (totalAddedSteps > 0) {
+            if (summary.activeMinutes > 0) addedCHA += summary.activeMinutes * 0.01f
+            if (summary.heartRateMax > 120) addedPER += (summary.heartRateMax - 120) * 0.005f
+            if (summary.heartRateMin in 40..65) addedRES += 0.1f
+        }
+        
+        // Đạo tâm tăng khi Stress thấp (Master Design 2.5)
+        if (summary.stressLevel < 30 && summary.stressLevel > 0) addedWIL += 0.05f
+        
+        // Huyết mạch SpO2 bồi đắp Căn Cơ và Kháng Tính (Master Design 2.4)
+        if (summary.spo2 > 95) {
+            addedCON += 0.02f
+            addedRES += 0.01f
+        }
+
+        // Phúc duyên (LUK) - Tăng khi có sự cân bằng hoặc đạt mốc đặc biệt
+        if (addedYin > 0 && addedYang > 0 && Math.abs(addedYin - addedYang) < 0.5f) addedLUK += 0.1f
+
+        var expMultiplier = 1.0f
+        if (_uiState.value.currentPath == CultivationPath.DEMONIC) {
+            expMultiplier = 3.0f // Ma Đạo tăng cấp nhanh (Master Design)
+        }
+
+        val newTotalExp = _uiState.value.totalExp + (totalAddedSteps * 0.1f * expMultiplier)
+        
+        // Cộng dồn linh khí vào kho lưu trữ
+        val currentAccQi = _uiState.value.accumulatedQi.toMutableMap()
+        absorbedQi.forEach { (type, amount) ->
+            currentAccQi[type] = (currentAccQi[type] ?: 0f) + amount
+        }
+
+        updateVitalityStats(summary)
+        updateActiveBuffs(summary)
+
+        val s = _uiState.value
+        _uiState.value = s.copy(
+            statSTR = s.statSTR + addedSTR,
+            statDEX = s.statDEX + addedDEX,
+            statINT = s.statINT + addedINT,
+            statCON = s.statCON + addedCON,
+            statWIS = s.statWIS + addedWIS,
+            statWIL = s.statWIL + addedWIL,
+            statCHA = s.statCHA + addedCHA,
+            statPER = s.statPER + addedPER,
+            statRES = s.statRES + addedRES,
+            statLUK = s.statLUK + addedLUK,
+            yinEnergy = s.yinEnergy + addedYin,
+            yangEnergy = s.yangEnergy + addedYang,
+            totalExp = newTotalExp,
+            accumulatedQi = currentAccQi,
+            lastCultivationReport = absorbedQi,
+            showCultivationReport = absorbedQi.isNotEmpty(),
+            steps = summary.steps,
+            heartRate = summary.heartRate,
+            calories = summary.calories,
+            spo2 = summary.spo2,
+            sleepMinutes = summary.sleepDurationMinutes,
+            stressLevel = summary.stressLevel,
+            heartRateMax = summary.heartRateMax,
+            heartRateMin = summary.heartRateMin,
+            heartRateHistory = summary.heartRateHistory,
+            sleepStages = summary.sleepStages
+        )
+
+        // Lưu linh khí nhận được hôm nay vào lịch sử (Master Design 3.1)
+        absorbedQi.forEach { (type, amount) ->
+            val key = "DAILY_QI_${todayStr}_${type.name}"
+            val current = prefs.getFloat(key, 0f)
+            prefs.edit().putFloat(key, current + amount).apply()
+        }
+
+        editor.putString("LAST_SYNC_DATE", todayStr).apply()
+        updateCultivationPath()
+        saveAllDataToPrefs()
+    }
+
+    private fun updateVitalityStats(summary: com.example.howapp.data.HealthDataResult) {
+        val s = _uiState.value
+        val maxHp = s.statCON * 100 + s.level * 200
+        val currentHp = maxHp * (summary.spo2 / 100f).coerceIn(0f, 1f)
+        
+        val maxMp = s.statINT * 100 + s.level * 50
+        val currentMp = maxMp * (summary.sleepDurationMinutes / 480f).coerceIn(0f, 1f)
+        
+        val currentSp = (100 - summary.stressLevel).coerceIn(0, 100)
+        
+        _uiState.value = _uiState.value.copy(
+            maxHp = maxHp,
+            currentHp = currentHp,
+            maxMp = maxMp,
+            currentMp = currentMp,
+            currentSp = currentSp
+        )
+    }
+
+    private fun updateActiveBuffs(summary: com.example.howapp.data.HealthDataResult) {
+        val buffs = mutableSetOf<com.example.howapp.data.BuffType>()
+        
+        if (summary.sleepDurationMinutes > 420) buffs.add(com.example.howapp.data.BuffType.LINH_THAN)
+        if (summary.activeMinutes > 30) buffs.add(com.example.howapp.data.BuffType.CHIEN_Y)
+        if (summary.steps > 8000) buffs.add(com.example.howapp.data.BuffType.LINH_KHI_DOI_DAO)
+        if (summary.stressLevel in 1..29) buffs.add(com.example.howapp.data.BuffType.TAM_NHU)
+        if (summary.stressLevel > 70 || summary.sleepDurationMinutes < 240) buffs.add(com.example.howapp.data.BuffType.TAM_MA)
+        
+        _uiState.value = _uiState.value.copy(activeBuffs = buffs)
+    }
+
+    // --- Admin Tools ---
+    fun adminAddExp(amount: Float) {
+        val newExp = _uiState.value.totalExp + amount
+        _uiState.value = _uiState.value.copy(totalExp = newExp)
+        if (newExp >= _uiState.value.expGoal) {
+            _uiState.value = _uiState.value.copy(showBreakthrough = true)
+        }
+        saveAllDataToPrefs()
+    }
+
+    fun adminSetStat(stat: String, value: Float) {
+        val s = _uiState.value
+        _uiState.value = when(stat) {
+            "STR" -> s.copy(statSTR = value)
+            "DEX" -> s.copy(statDEX = value)
+            "CON" -> s.copy(statCON = value)
+            "INT" -> s.copy(statINT = value)
+            "WIS" -> s.copy(statWIS = value)
+            "WIL" -> s.copy(statWIL = value)
+            "LUK" -> s.copy(statLUK = value)
+            "PER" -> s.copy(statPER = value)
+            "RES" -> s.copy(statRES = value)
+            "CHA" -> s.copy(statCHA = value)
+            else -> s
+        }
+        saveAllDataToPrefs()
+    }
+
+    fun adminForceTribulation() {
+        _uiState.value = _uiState.value.copy(showTribulation = true, tribulationSuccess = null)
+    }
+
+    fun adminSetPath(path: com.example.howapp.data.CultivationPath) {
+        _uiState.value = _uiState.value.copy(currentPath = path)
+        saveAllDataToPrefs()
+    }
+
+    fun adminToggleBuff(buff: com.example.howapp.data.BuffType) {
+        val current = _uiState.value.activeBuffs.toMutableSet()
+        if (current.contains(buff)) current.remove(buff) else current.add(buff)
+        _uiState.value = _uiState.value.copy(activeBuffs = current)
+    }
+
+    private fun updateInstantStats(summary: com.example.howapp.data.HealthDataResult, todayStr: String) {
+        _uiState.value = _uiState.value.copy(
+            steps = summary.steps,
+            heartRate = summary.heartRate,
+            calories = summary.calories,
+            spo2 = summary.spo2,
+            sleepMinutes = summary.sleepDurationMinutes,
+            stressLevel = summary.stressLevel,
+            heartRateMax = summary.heartRateMax,
+            heartRateMin = summary.heartRateMin,
+            heartRateHistory = summary.heartRateHistory,
+            sleepStages = summary.sleepStages
+        )
+        prefs.edit().putString("LAST_SYNC_DATE", todayStr).apply()
+        saveAllDataToPrefs()
+    }
+
+    private fun saveAllDataToPrefs() {
+        val s = _uiState.value
+        prefs.edit().apply {
+            putFloat("STAT_STR", s.statSTR)
+            putFloat("STAT_DEX", s.statDEX)
+            putFloat("STAT_CON", s.statCON)
+            putFloat("STAT_INT", s.statINT)
+            putFloat("STAT_WIS", s.statWIS)
+            putFloat("STAT_WIL", s.statWIL)
+            putFloat("STAT_CHA", s.statCHA)
+            putFloat("STAT_LUK", s.statLUK)
+            putFloat("STAT_PER", s.statPER)
+            putFloat("STAT_RES", s.statRES)
+            putFloat("YIN_ENERGY", s.yinEnergy)
+            putFloat("YANG_ENERGY", s.yangEnergy)
+            putFloat("TOTAL_EXP", s.totalExp)
+            putInt("CURRENT_LEVEL", s.level)
+            putInt("REAL_STEPS", s.steps)
+            putInt("REAL_HR", s.heartRate)
+            putFloat("REAL_CALORIES", s.calories)
+            putInt("REAL_SPO2", s.spo2)
+            putInt("REAL_SLEEP", s.sleepMinutes)
+            putInt("REAL_STRESS", s.stressLevel)
+            putInt("REAL_HR_MAX", s.heartRateMax)
+            putInt("REAL_HR_MIN", s.heartRateMin)
+            s.accumulatedQi.forEach { (type, amount) ->
+                putFloat("ACCUMULATED_QI_${type.name}", amount)
+            }
+        }.apply()
+    }
+
+    fun startBleScan() {
+        bleManager.startScan { scanning ->
+            _uiState.value = _uiState.value.copy(isScanning = scanning)
+        }
+    }
+
+    fun connectToBleDevice(device: BluetoothDevice) {
+        bleManager.connectToDevice(device, _uiState.value.bleAuthKey)
+    }
+
+    fun updateBleAuthKey(key: String) {
+        prefs.edit().putString("BLE_AUTH_KEY", key).apply()
+        _uiState.value = _uiState.value.copy(bleAuthKey = key)
+    }
+
+    fun updateSyncMode(mode: Int) {
+        prefs.edit().putInt("SYNC_MODE", mode).apply()
+        _uiState.value = _uiState.value.copy(syncMode = mode)
+    }
+
+    fun setShowSyncSettings(show: Boolean) {
+        _uiState.value = _uiState.value.copy(showSyncSettings = show)
+    }
+
+    fun setShowDiagnostics(show: Boolean) {
+        _uiState.value = _uiState.value.copy(showDiagnostics = show)
+        if (show) refreshDiagnostics()
+    }
+
+    private fun refreshDiagnostics() {
+        _uiState.value = _uiState.value.copy(rawHealthData = null)
+        viewModelScope.launch {
+            val result = healthManager.fetchHealthData()
+            _uiState.value = _uiState.value.copy(rawHealthData = result)
+        }
+    }
+
+    fun setShowAttributesPopup(show: Boolean) {
+        _uiState.value = _uiState.value.copy(showAttributesPopup = show)
+    }
+
+    fun dismissBreakthrough() {
+        _uiState.value = _uiState.value.copy(showBreakthrough = false)
+    }
+
+    fun startTribulation() {
+        _uiState.value = _uiState.value.copy(showTribulation = true, tribulationSuccess = null)
+    }
+
+    fun resolveTribulation() {
+        val s = _uiState.value
+        
+        // Logic tỉ lệ thành công theo Con Đường (Master Design)
+        val success = when(s.currentPath) {
+            CultivationPath.ORTHODOX -> true // Tiên Đạo an toàn 100%
+            CultivationPath.DEMONIC -> (0..100).random() < 40 // Ma Đạo rủi ro cao (40%)
+            CultivationPath.CHAOS -> (0..100).random() < 25 // Song Tu thiên kiếp cực nặng (25%)
+        }
+        
+        if (success) {
+            val nextLevel = s.level + 1
+            _uiState.value = _uiState.value.copy(
+                level = nextLevel,
+                tribulationSuccess = true,
+                totalExp = 0f, 
+                expGoal = (nextLevel * nextLevel * 100f).coerceAtLeast(100f),
+                statCON = s.statCON + 1.0f 
+            )
+        } else {
+            _uiState.value = _uiState.value.copy(
+                tribulationSuccess = false,
+                statCON = (s.statCON - 0.5f).coerceAtLeast(10f) 
+            )
+        }
+        saveAllDataToPrefs()
+    }
+
+    fun dismissTribulation() {
+        _uiState.value = _uiState.value.copy(showTribulation = false)
+    }
+
+    fun setShowHeartRateDetail(show: Boolean) {
+        _uiState.value = _uiState.value.copy(showHeartRateDetail = show)
+    }
+
+    fun setShowSleepDetail(show: Boolean) {
+        _uiState.value = _uiState.value.copy(showSleepDetail = show)
+    }
+
+    fun updateAvatar(uri: String) {
+        prefs.edit().putString("USER_AVATAR", uri).apply()
+        _uiState.value = _uiState.value.copy(avatarUri = uri)
+    }
+
+    fun updateUserName(name: String) {
+        prefs.edit().putString("USER_NAME", name).apply()
+        _uiState.value = _uiState.value.copy(userName = name)
+    }
+
+    fun setShowTodayDetail(show: Boolean) {
+        _uiState.value = _uiState.value.copy(showTodayDetail = show)
+    }
+
+    fun setShowSPO2Detail(show: Boolean) {
+        _uiState.value = _uiState.value.copy(showSPO2Detail = show)
+    }
+
+    fun setShowStressDetail(show: Boolean) {
+        _uiState.value = _uiState.value.copy(showStressDetail = show)
+    }
+
+    fun setShowRealmDetail(show: Boolean) {
+        _uiState.value = _uiState.value.copy(showRealmDetail = show)
+    }
+
+    fun setShowHistoryLog(show: Boolean) {
+        _uiState.value = _uiState.value.copy(showHistoryLog = show)
+    }
+
+    fun setShowQiDetail(show: Boolean) {
+        _uiState.value = _uiState.value.copy(showQiDetail = show)
+        if (show) updateSelectedPeriod(_uiState.value.selectedPeriod)
+    }
+
+    fun setSelectedTab(index: Int) {
+        _uiState.value = _uiState.value.copy(selectedTab = index)
+    }
+
+    fun updateSelectedPeriod(period: StatPeriod) {
+        _uiState.value = _uiState.value.copy(selectedPeriod = period, isStatsLoading = true)
+        viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+            val endTime = LocalDateTime.now()
+            val (startTime, slicer) = when(period) {
+                StatPeriod.DAY -> endTime.withHour(0).withMinute(0) to Period.ofDays(1)
+                StatPeriod.WEEK -> endTime.minusDays(7) to Period.ofDays(1)
+                StatPeriod.MONTH -> endTime.minusDays(30) to Period.ofDays(1)
+                StatPeriod.YEAR -> endTime.minusYears(1) to Period.ofMonths(1)
+            }
+            
+            // Lấy dữ liệu Ngày hiện tại nếu là DAY
+            if (period == StatPeriod.DAY) {
+                val hourlySteps = healthManager.fetchHourlySteps()
+                val hourlySPO2 = healthManager.fetchHourlySPO2()
+                val hourlyStress = healthManager.fetchHourlyStress()
+                
+                _uiState.value = _uiState.value.copy(
+                    hourlySteps = hourlySteps,
+                    hourlySPO2 = hourlySPO2,
+                    hourlyStress = hourlyStress,
+                    isStatsLoading = false
+                )
+            } else {
+                val steps = healthManager.fetchStepsByPeriod(startTime, endTime, slicer)
+                val hr = healthManager.fetchHeartRateByPeriod(startTime, endTime, slicer)
+                val spo2 = healthManager.fetchSPO2ByPeriod(startTime, endTime, slicer)
+                val stress = healthManager.fetchStressByPeriod(startTime, endTime, slicer)
+                val sleep = healthManager.fetchSleepByPeriod(startTime, endTime, slicer)
+                
+                // Thống kê Linh Khí: Nếu chưa có Snapshot, sẽ tự động ước tính từ Steps
+                val qi = estimateQiHistoryFromSteps(steps, period)
+                
+                _uiState.value = _uiState.value.copy(
+                    historicalSteps = steps,
+                    historicalHeartRate = hr,
+                    historicalSPO2 = spo2,
+                    historicalStress = stress,
+                    historicalSleep = sleep,
+                    historicalQi = qi,
+                    isStatsLoading = false
+                )
+            }
+        }
+    }
+
+    private fun estimateQiHistoryFromSteps(steps: List<StatBucket>, period: StatPeriod): List<com.example.howapp.data.QiStatBucket> {
+        val history = mutableListOf<com.example.howapp.data.QiStatBucket>()
+        val sdf = SimpleDateFormat("yyyy-MM-dd", Locale.getDefault())
+        val calendar = Calendar.getInstance()
+
+        val iterations = when(period) {
+            StatPeriod.WEEK -> 7
+            StatPeriod.MONTH -> 30
+            StatPeriod.YEAR -> 12
+            else -> 7
+        }
+        
+        for (i in 0 until iterations) {
+            val dateStr = sdf.format(calendar.time)
+            val label = if (period == StatPeriod.YEAR) "${calendar.get(Calendar.MONTH) + 1}/${calendar.get(Calendar.YEAR)}"
+                        else "${calendar.get(Calendar.DAY_OF_MONTH)}/${calendar.get(Calendar.MONTH) + 1}"
+            
+            val qiMap = QiType.entries.associateWith { type ->
+                prefs.getFloat("DAILY_QI_${dateStr}_${type.name}", 0f)
+            }.toMutableMap()
+            
+            if (qiMap.values.sum() < 0.1f) {
+                val bucketValue = steps.find { it.label == label }?.value ?: 0f
+                if (bucketValue > 0) {
+                    val baseQi = bucketValue * 0.001f
+                    QiType.entries.forEach { t -> if(t != QiType.CHAOS) qiMap[t] = baseQi / 5f }
+                }
+            }
+            
+            if (qiMap.values.any { it > 0 }) {
+                history.add(com.example.howapp.data.QiStatBucket(label, qiMap))
+            }
+            
+            if (period == StatPeriod.YEAR) calendar.add(Calendar.MONTH, -1)
+            else calendar.add(Calendar.DAY_OF_YEAR, -1)
+        }
+        return history.reversed()
+    }
+
+    fun checkHealthPermissions() {
+        viewModelScope.launch {
+            val hasPerms = healthManager.hasAllPermissions()
+            _uiState.value = _uiState.value.copy(hasHealthPermissions = hasPerms)
+        }
+    }
+
+    fun performRebirth() {
+        _uiState.value = _uiState.value.copy(isSyncing = true)
+        viewModelScope.launch {
+            val history = healthManager.fetchHistoricalSummary(30)
+            if (history != null) {
+                val calculatedExp = history.steps * 0.05f 
+                val newLevel = if (calculatedExp < 1f) 1 else (kotlin.math.sqrt(calculatedExp.toDouble())).toInt().coerceAtLeast(1)
+                val newSTR = 10f + (history.calories / 500f)
+                val newDEX = 10f + (history.steps / 2000f)
+                val newCON = 10f + (history.sleepDurationMinutes / 300f)
+                val newINT = 10f + (history.sleepDurationMinutes / 1000f)
+                val newWIS = 10f + (newLevel * 0.5f)
+                val newWIL = 12f 
+                val newLUK = 10f + (if (history.steps > 100000) 5f else 0f)
+                
+                // Tái đúc cả kho Linh Khí tích lũy dựa trên công đức cũ (Master Design 3.1)
+                val estimatedTotalQi = history.steps * 0.001f
+                val newAccQi = QiType.entries.associateWith { estimatedTotalQi / 5f }.toMutableMap()
+                newAccQi[QiType.CHAOS] = 0f
+                
+                _uiState.value = _uiState.value.copy(
+                    level = newLevel,
+                    totalExp = calculatedExp,
+                    expGoal = (newLevel * newLevel * 100f).coerceAtLeast(100f),
+                    statSTR = newSTR,
+                    statDEX = newDEX,
+                    statCON = newCON,
+                    statINT = newINT,
+                    statWIS = newWIS,
+                    statWIL = newWIL,
+                    statCHA = 10f,
+                    statLUK = newLUK,
+                    statPER = 10f,
+                    statRES = 10f,
+                    yinEnergy = 0f,
+                    yangEnergy = 0f,
+                    accumulatedQi = newAccQi,
+                    steps = history.steps,
+                    calories = history.calories,
+                    sleepMinutes = history.sleepDurationMinutes
+                )
+                
+                val todayStr = SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()).format(Date())
+                prefs.edit().putString("LAST_SYNC_DATE", todayStr).apply()
+                (0..23).forEach { hour -> prefs.edit().remove("HOURLY_STEPS_$hour").apply() }
+                
+                saveAllDataToPrefs()
+            }
+            _uiState.value = _uiState.value.copy(isSyncing = false)
+        }
+    }
+
+    fun dismissCultivationReport() {
+        _uiState.value = _uiState.value.copy(showCultivationReport = false)
+    }
+}
+
+data class CultivationUiState(
+    val userName: String = "Đạo Hữu",
+    val selectedTab: Int = 0,
+    val level: Int = 1,
+    val totalExp: Float = 0f,
+    val expGoal: Float = 1000f,
+
+    // --- Thập Đại Thuộc Tính (10 RPG Stats) ---
+    val statSTR: Float = 10f, 
+    val statDEX: Float = 10f, 
+    val statCON: Float = 10f, 
+    val statINT: Float = 10f, 
+    val statWIS: Float = 10f, 
+    val statWIL: Float = 10f, 
+    val statCHA: Float = 10f, 
+    val statLUK: Float = 10f, 
+    val statPER: Float = 10f, 
+    val statRES: Float = 10f, 
+    
+    // --- Con Đường Tu Hành ---
+    val currentPath: CultivationPath = CultivationPath.ORTHODOX,
+    val yinEnergy: Float = 0f,
+    val yangEnergy: Float = 0f,
+    val dominantQi: QiType = QiType.EARTH,
+    val accumulatedQi: Map<QiType, Float> = emptyMap(),
+    val syncMessage: String? = null,
+    val currentWeather: WeatherInfo? = null,
+    val lastCultivationReport: Map<QiType, Float> = emptyMap(),
+    val showCultivationReport: Boolean = false,
+
+    val steps: Int = 0,
+    val heartRate: Int = 0,
+    val calories: Float = 0f,
+    val spo2: Int = 0,
+    val distance: Double = 0.0,
+    val elevation: Double = 0.0,
+    val sleepMinutes: Int = 0,
+    val activeMinutes: Int = 0,
+    val stressLevel: Int = 0,
+    val vitality: Int = 0,
+    val isSyncing: Boolean = false,
+    val showBreakthrough: Boolean = false,
+    val showAttributesPopup: Boolean = false,
+    val showSyncSettings: Boolean = false,
+    val syncMode: Int = 0,
+    val bleAuthKey: String = "",
+    val selectedBleDeviceAddress: String = "",
+    val isScanning: Boolean = false,
+    val discoveredDevices: List<BluetoothDevice> = emptyList(),
+    val connectionState: String = "Chưa kết nối",
+    val avatarUri: String = "",
+    val showDiagnostics: Boolean = false,
+    val rawHealthData: com.example.howapp.data.HealthDataResult? = null,
+    val showHeartRateDetail: Boolean = false,
+    val showSleepDetail: Boolean = false,
+    val showTodayDetail: Boolean = false,
+    val showRealmDetail: Boolean = false,
+    val showHistoryLog: Boolean = false,
+    val showSPO2Detail: Boolean = false,
+    val showStressDetail: Boolean = false,
+    val isStatsLoading: Boolean = false,
+    val hasHealthPermissions: Boolean = false,
+
+    // --- Vitality Stats (Master Design 6) ---
+    val currentHp: Float = 1000f,
+    val maxHp: Float = 1000f,
+    val currentMp: Float = 1000f,
+    val maxMp: Float = 1000f,
+    val currentSp: Int = 100,
+    val activeBuffs: Set<com.example.howapp.data.BuffType> = emptySet(),
+
+    val heartRateMax: Int = 0,
+    val heartRateMin: Int = 0,
+    val showTribulation: Boolean = false,
+    val tribulationSuccess: Boolean? = null,
+    val selectedPeriod: StatPeriod = StatPeriod.DAY,
+    val historicalSteps: List<StatBucket> = emptyList(),
+    val historicalHeartRate: List<StatBucket> = emptyList(),
+    val historicalSPO2: List<StatBucket> = emptyList(),
+    val historicalStress: List<StatBucket> = emptyList(),
+    val historicalSleep: List<StatBucket> = emptyList(),
+    val historicalQi: List<QiStatBucket> = emptyList(),
+    val showQiDetail: Boolean = false,
+    val hourlySteps: List<com.example.howapp.data.HourlyStepsData> = emptyList(),
+    val hourlySPO2: List<com.example.howapp.data.HourlySPO2Data> = emptyList(),
+    val hourlyStress: List<com.example.howapp.data.HourlyStressData> = emptyList(),
+    val heartRateHistory: List<Int> = emptyList(),
+    val sleepStages: List<SleepStageData> = emptyList()
+)
