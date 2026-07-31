@@ -1,5 +1,6 @@
 package com.example.howapp.ui
 
+import androidx.compose.animation.*
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -106,11 +107,19 @@ fun CultivationScreen(viewModel: CultivationViewModel, healthConnectStatus: Int)
         }
 
         // LỚP 4: CHI TIẾT SỨC KHỎE
-        if (uiState.showHeartRateDetail) {
+        AnimatedVisibility(
+            visible = uiState.showHeartRateDetail,
+            enter = slideInVertically(initialOffsetY = { it }) + fadeIn(),
+            exit = slideOutVertically(targetOffsetY = { it }) + fadeOut()
+        ) {
             BackHandler { viewModel.setShowHeartRateDetail(false) }
             HeartRateDetailScreen(uiState, { viewModel.setShowHeartRateDetail(false) }, { viewModel.updateSelectedPeriod(it) })
         }
-        if (uiState.showSleepDetail) {
+        AnimatedVisibility(
+            visible = uiState.showSleepDetail,
+            enter = slideInVertically(initialOffsetY = { it }) + fadeIn(),
+            exit = slideOutVertically(targetOffsetY = { it }) + fadeOut()
+        ) {
             BackHandler { viewModel.setShowSleepDetail(false) }
             SleepDetailScreen(
                 uiState = uiState, 
@@ -118,29 +127,53 @@ fun CultivationScreen(viewModel: CultivationViewModel, healthConnectStatus: Int)
                 onPeriodSelected = { viewModel.updateSelectedPeriod(it) }
             )
         }
-        if (uiState.showTodayDetail) {
+        AnimatedVisibility(
+            visible = uiState.showTodayDetail,
+            enter = slideInVertically(initialOffsetY = { it }) + fadeIn(),
+            exit = slideOutVertically(targetOffsetY = { it }) + fadeOut()
+        ) {
             BackHandler { viewModel.setShowTodayDetail(false) }
             TodayDataDetailScreen(uiState, { viewModel.setShowTodayDetail(false) }, { viewModel.updateSelectedPeriod(it) })
         }
-        if (uiState.showSPO2Detail) {
+        AnimatedVisibility(
+            visible = uiState.showSPO2Detail,
+            enter = slideInVertically(initialOffsetY = { it }) + fadeIn(),
+            exit = slideOutVertically(targetOffsetY = { it }) + fadeOut()
+        ) {
             BackHandler { viewModel.setShowSPO2Detail(false) }
             SPO2DetailScreen(uiState, { viewModel.setShowSPO2Detail(false) }, { viewModel.updateSelectedPeriod(it) })
         }
-        if (uiState.showStressDetail) {
+        AnimatedVisibility(
+            visible = uiState.showStressDetail,
+            enter = slideInVertically(initialOffsetY = { it }) + fadeIn(),
+            exit = slideOutVertically(targetOffsetY = { it }) + fadeOut()
+        ) {
             BackHandler { viewModel.setShowStressDetail(false) }
             StressDetailScreen(uiState, { viewModel.setShowStressDetail(false) }, { viewModel.updateSelectedPeriod(it) })
         }
-        if (uiState.showRealmDetail) {
+        AnimatedVisibility(
+            visible = uiState.showRealmDetail,
+            enter = slideInVertically(initialOffsetY = { it }) + fadeIn(),
+            exit = slideOutVertically(targetOffsetY = { it }) + fadeOut()
+        ) {
             BackHandler { viewModel.setShowRealmDetail(false) }
             RealmDetailScreen(level, { viewModel.setShowRealmDetail(false) })
         }
-        if (uiState.showHistoryLog) {
+        AnimatedVisibility(
+            visible = uiState.showHistoryLog,
+            enter = slideInVertically(initialOffsetY = { it }) + fadeIn(),
+            exit = slideOutVertically(targetOffsetY = { it }) + fadeOut()
+        ) {
             BackHandler { viewModel.setShowHistoryLog(false) }
             HistoryLogScreen { viewModel.setShowHistoryLog(false) }
         }
 
         // LỚP 5: THÔNG SỐ BẢN THỂ
-        if (uiState.showAttributesPopup) {
+        AnimatedVisibility(
+            visible = uiState.showAttributesPopup,
+            enter = slideInVertically(initialOffsetY = { it }) + fadeIn(),
+            exit = slideOutVertically(targetOffsetY = { it }) + fadeOut()
+        ) {
             BackHandler { 
                 viewModel.setShowAttributesPopup(false)
                 if (uiState.selectedTab == 4) viewModel.setSelectedTab(0)
@@ -156,7 +189,11 @@ fun CultivationScreen(viewModel: CultivationViewModel, healthConnectStatus: Int)
         }
 
         // LỚP 6: LINH KHÍ CHI LỘ
-        if (uiState.showQiDetail) {
+        AnimatedVisibility(
+            visible = uiState.showQiDetail,
+            enter = slideInVertically(initialOffsetY = { it }) + fadeIn(),
+            exit = slideOutVertically(targetOffsetY = { it }) + fadeOut()
+        ) {
             BackHandler { viewModel.setShowQiDetail(false) }
             QiHistoryScreen(
                 uiState = uiState,

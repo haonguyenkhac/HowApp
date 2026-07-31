@@ -1,5 +1,6 @@
 package com.example.howapp.ui
 
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
@@ -97,6 +98,13 @@ private data class Quad<A, B, C, D>(val a: A, val b: B, val c: C, val d: D)
 
 @Composable
 fun HeaderUserSection(name: String, level: Int, avatarUri: String, onHistoryClick: () -> Unit, onSyncSettingsClick: () -> Unit) {
+    val infiniteTransition = rememberInfiniteTransition(label = "AvatarAura")
+    val rotation by infiniteTransition.animateFloat(
+        initialValue = 0f, targetValue = 360f,
+        animationSpec = infiniteRepeatable(tween(8000, easing = LinearEasing), RepeatMode.Restart),
+        label = "rotation"
+    )
+
     Row(
         Modifier
             .fillMaxWidth()
@@ -105,9 +113,15 @@ fun HeaderUserSection(name: String, level: Int, avatarUri: String, onHistoryClic
     ) {
         Box(
             Modifier
-                .size(45.dp)
-                .clip(CircleShape)
-                .border(1.dp, GoldTien.copy(alpha = 0.5f), CircleShape),
+                .size(48.dp)
+                .rotate(rotation)
+                .background(
+                    Brush.sweepGradient(listOf(GoldTien.copy(0.8f), Color.Transparent, GoldTien.copy(0.8f))),
+                    CircleShape
+                )
+                .padding(1.5.dp)
+                .rotate(-rotation)
+                .clip(CircleShape),
             contentAlignment = Alignment.Center
         ) {
             if (avatarUri.isNotEmpty()) {
@@ -127,10 +141,10 @@ fun HeaderUserSection(name: String, level: Int, avatarUri: String, onHistoryClic
             Text(RealmSystem.getFullRealmName(level), color = Color.Gray, fontSize = 11.sp)
         }
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            IconButton(onClick = onHistoryClick, modifier = Modifier.size(24.dp)) {
+            IconButton(onClick = onHistoryClick, modifier = Modifier.size(28.dp)) {
                 Icon(Icons.Default.History, null, tint = GoldTien)
             }
-            IconButton(onClick = onSyncSettingsClick, modifier = Modifier.size(24.dp)) {
+            IconButton(onClick = onSyncSettingsClick, modifier = Modifier.size(28.dp)) {
                 Icon(Icons.Default.Settings, null, tint = GoldTien)
             }
         }
@@ -147,7 +161,6 @@ fun LinhCanVisualization(
     path: CultivationPath = CultivationPath.ORTHODOX,
     onSyncClick: () -> Unit
 ) {
-    val infiniteTransition = rememberInfiniteTransition(label = "LinhCanEffects")
     val context = LocalContext.current
     
     val themeColor = when(path) {
@@ -156,27 +169,9 @@ fun LinhCanVisualization(
         CultivationPath.CHAOS -> ChaosColor
     }
 
-    // --- KIỂM TRA TRẠNG THÁI NẠP THƯ VIỆN ---
     val isGdxReady = remember { com.example.howapp.gdx.LibGdxInitializer.isLoaded }
 
-    val rotation by infiniteTransition.animateFloat(
-        initialValue = 0f, targetValue = 360f,
-        animationSpec = infiniteRepeatable(animation = tween(15000, easing = LinearEasing), repeatMode = RepeatMode.Restart),
-        label = "rotation"
-    )
-
-    val auraScale by infiniteTransition.animateFloat(
-        initialValue = 1f, targetValue = 1.15f,
-        animationSpec = infiniteRepeatable(animation = tween(2000, easing = FastOutSlowInEasing), repeatMode = RepeatMode.Reverse),
-        label = "auraScale"
-    )
-    val auraAlpha by infiniteTransition.animateFloat(
-        initialValue = 0.2f, targetValue = 0.5f,
-        animationSpec = infiniteRepeatable(animation = tween(2000, easing = FastOutSlowInEasing), repeatMode = RepeatMode.Reverse),
-        label = "auraAlpha"
-    )
-
-    val progressTarget = (exp.toFloat() / expGoal).coerceIn(0f, 1f)
+    val progressTarget = (exp.toFloat() / expGoal.coerceAtLeast(1)).coerceIn(0f, 1f)
     
     val animatedProgress by animateFloatAsState(
         targetValue = progressTarget,
@@ -184,144 +179,130 @@ fun LinhCanVisualization(
         label = "animatedProgress"
     )
 
-    Box(Modifier.fillMaxWidth().height(350.dp), contentAlignment = Alignment.Center) {
-        // VÙNG AN TOÀN TRUNG TÂM (Clipping zone)
-        Box(
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(390.dp)
+            .clickable { onSyncClick() },
+        contentAlignment = Alignment.Center
+    ) {
+        // --- 1. BÁT QUÁI ÂM DƯƠNG TRẬN - BẦU TRỜI PHÍA TRÊN (NHẤT NIỆM TIÊU DAO) ---
+        TaiJiBaguaDisc(
             modifier = Modifier
-                .size(320.dp)
-                .clip(CircleShape),
-            contentAlignment = Alignment.Center
-        ) {
-            // --- LIBGDX VISUALIZATION (CHỈ CHẠY NẾU NẠP THÀNH CÔNG) ---
-            if (isGdxReady) {
-                LinhCanGdxVisualization(isSyncing, level, path, Modifier.matchParentSize())
-            } else {
-                // FALLBACK: Dùng Shader hoặc vẽ cũ nếu GDX lỗi
-                LinhCanShaderVisualization(themeColor, if(isSyncing) 2f else 1f, Modifier.matchParentSize())
-            }
+                .size(260.dp)
+                .align(Alignment.TopCenter)
+                .offset(y = 10.dp),
+            color = themeColor
+        )
 
-            Starfield(Modifier.fillMaxSize())
-            
-            // Thiên Quang (Heavenly Beam) cho Tiên Đạo
-            if (path == CultivationPath.ORTHODOX) {
+        // --- 2. HỆ THỐNG GDX / SHADER NỀN ---
+        if (isGdxReady) {
+            LinhCanGdxVisualization(isSyncing, level, path, Modifier.matchParentSize())
+        }
+
+        // Starfield & Linh Khí Thăng Hoa
+        Starfield(Modifier.fillMaxSize())
+        AscendingQiWisps(Modifier.fillMaxSize(), color = themeColor, isSyncing = isSyncing)
+
+        // --- 3. NHÂN VẬT TU SĨ TỌA THIỀN & ĐAN ĐIỀN LINH CẦU (CENTER) ---
+        MeditatingCultivator(
+            modifier = Modifier
+                .size(260.dp)
+                .align(Alignment.Center)
+                .offset(y = 15.dp),
+            themeColor = themeColor,
+            isSyncing = isSyncing
+        )
+
+        // Vòng Hào Quang Tiến Trình Tu Vi quanh Nhân Vật
+        CircularProgressIndicator(
+            progress = { animatedProgress },
+            modifier = Modifier
+                .size(230.dp)
+                .align(Alignment.Center)
+                .offset(y = 15.dp),
+            color = themeColor,
+            strokeWidth = 3.5.dp,
+            trackColor = Color.White.copy(alpha = 0.08f)
+        )
+
+        // --- 4. THÔNG TIN TU VI NHẤT NIỆM TIÊU DAO (BOTTOM BAR) ---
+        Column(
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .padding(bottom = 8.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            val percent = remember(animatedProgress) { (animatedProgress * 100).toInt() }
+
+            // Tên Cảnh Giới Tu Luyện
+            Text(
+                text = RealmSystem.getFullRealmName(level),
+                color = Color.White,
+                fontSize = 20.sp,
+                fontWeight = FontWeight.ExtraBold,
+                letterSpacing = 1.sp
+            )
+
+            Spacer(Modifier.height(4.dp))
+
+            // Thanh Tiến Trình EXP
+            Box(
+                modifier = Modifier
+                    .width(220.dp)
+                    .height(14.dp)
+                    .clip(RoundedCornerShape(7.dp))
+                    .background(Color.Black.copy(alpha = 0.6f))
+                    .border(1.dp, themeColor.copy(alpha = 0.4f), RoundedCornerShape(7.dp)),
+                contentAlignment = Alignment.CenterStart
+            ) {
                 Box(
-                    Modifier
+                    modifier = Modifier
                         .fillMaxHeight()
-                        .width(120.dp)
+                        .fillMaxWidth(animatedProgress)
                         .background(
-                            Brush.verticalGradient(
-                                listOf(Color.Transparent, themeColor.copy(0.15f), Color.Transparent)
+                            Brush.horizontalGradient(
+                                listOf(themeColor.copy(alpha = 0.6f), themeColor)
                             )
                         )
                 )
-            }
-
-            // Energy Vortex Effect (Bùng nổ linh khí) - Chỉ dùng cho Tiên/Ma
-            if (path != CultivationPath.CHAOS) {
-                EnergyVortexEffect(
-                    modifier = Modifier.size(300.dp),
-                    color = themeColor,
-                    intensity = if (isSyncing) 2.5f else 1.2f,
-                    rayCount = if (isSyncing) 24 else 12
-                )
-            } else {
-                // SONG TU: Sử dụng ảnh GIF đặc biệt (Càn Khôn Hỗn Độn)
-                AsyncImage(
-                    model = ImageRequest.Builder(context)
-                        .data("https://i.pinimg.com/originals/e1/eb/5f/e1eb5fbc674e213aa360897ba03d2284.gif")
-                        .crossfade(true)
-                        .build(),
-                    contentDescription = "Chaos Energy",
-                    modifier = Modifier
-                        .size(240.dp)
-                        .clip(CircleShape),
-                    contentScale = ContentScale.Crop
+                Text(
+                    text = "${String.format(Locale.getDefault(), "%,d", exp)} / ${String.format(Locale.getDefault(), "%,d", expGoal)} ($percent%)",
+                    color = Color.White,
+                    fontSize = 8.5.sp,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.align(Alignment.Center)
                 )
             }
-            
-            // Hào quang nền (Aura background)
-            val auraBrush = when(path) {
-                CultivationPath.CHAOS -> Brush.radialGradient(
-                    0.0f to ChaosColor.copy(0.4f),
-                    0.5f to ChaosSecondary.copy(0.6f),
-                    1.0f to Color.Transparent
-                )
-                else -> Brush.radialGradient(listOf(themeColor.copy(0.4f), Color.Transparent))
-            }
 
-            Box(
-                Modifier
-                    .size(260.dp)
-                    .graphicsLayer {
-                        scaleX = auraScale
-                        scaleY = auraScale
-                        alpha = auraAlpha
-                    }
-                    .background(auraBrush, CircleShape)
-            )
+            Spacer(Modifier.height(6.dp))
 
-            PulsatingGlow(Modifier.size(280.dp), heartRate = heartRate, color = themeColor)
-            
-            // Hiệu ứng LibGDX đã khôi phục thành công trên Stack Java 17
-        }
-
-        // Vòng xoay Linh Căn
-        if (path == CultivationPath.CHAOS) {
-            // Song Tu: Vòng xoay Thái Cực (Cơ bản để lồng vào GIF)
-            Canvas(modifier = Modifier.size(260.dp).rotate(rotation)) {
-                drawArc(
-                    color = ChaosColor.copy(0.3f),
-                    startAngle = 0f, sweepAngle = 360f, useCenter = false,
-                    style = Stroke(width = 2.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(15f, 15f)))
-                )
-            }
-        } else {
-            Canvas(modifier = Modifier.size(240.dp).rotate(rotation)) {
-                val strokeWidthPx = 2.dp.toPx()
-                drawArc(
-                    brush = Brush.sweepGradient(listOf(themeColor.copy(0.1f), themeColor, themeColor.copy(0.1f))),
-                    startAngle = 0f, sweepAngle = 360f, useCenter = false,
-                    style = Stroke(width = strokeWidthPx, pathEffect = PathEffect.dashPathEffect(floatArrayOf(10f, 20f)))
-                )
-            }
-        }
-
-        Box(contentAlignment = Alignment.Center, modifier = Modifier.clickable { onSyncClick() }) {
-            if (isSyncing) {
-                CircularProgressIndicator(modifier = Modifier.size(220.dp), color = themeColor, strokeWidth = 2.dp)
-            }
-            CircularProgressIndicator(
-                progress = { animatedProgress }, modifier = Modifier.size(200.dp),
-                color = themeColor, strokeWidth = 6.dp, trackColor = Color.White.copy(alpha = 0.05f)
-            )
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                val percent = remember(animatedProgress) { (animatedProgress * 100).toInt() }
-                Text("Tu vi", color = Color.Gray, fontSize = 12.sp)
-                Text("$percent%", color = Color.White, fontSize = 28.sp, fontWeight = FontWeight.ExtraBold)
-                Text("EXP: ${String.format(Locale.getDefault(), "%,d", exp)} / ${String.format(Locale.getDefault(), "%,d", expGoal)}", color = Color.Gray, fontSize = 10.sp)
-                Spacer(Modifier.height(4.dp))
-                Text("Tiếp theo: ${RealmSystem.getFullRealmName(level + 1)}", color = themeColor.copy(alpha = 0.6f), fontSize = 9.sp)
-            }
-        }
-
-        Icon(
-            imageVector = when(path) {
-                CultivationPath.ORTHODOX -> Icons.Default.SelfImprovement
-                CultivationPath.DEMONIC -> Icons.Default.Whatshot
-                CultivationPath.CHAOS -> Icons.Default.MotionPhotosAuto
-            },
-            contentDescription = null,
-            modifier = Modifier.size(120.dp).align(Alignment.Center).padding(bottom = 40.dp),
-            tint = Color.White.copy(alpha = 0.2f)
-        )
-
-        Column(modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 20.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-            val combatPower = remember(exp, level) { (exp * 0.5 + level * 1000).toInt() }
-            Text("Lực chiến", color = themeColor.copy(alpha = 0.7f), fontSize = 11.sp, fontStyle = FontStyle.Italic)
+            // Tốc Độ Tu Luyện & Chu Thiên
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(String.format(Locale.getDefault(), "%,d", combatPower), color = themeColor, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+                Text(
+                    text = "Tốc Độ Tu Luyện: ${(heartRate * 1.5f).toInt() / 10f}/Chu Thiên",
+                    color = Color.White.copy(alpha = 0.85f),
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Medium
+                )
                 Spacer(Modifier.width(4.dp))
-                Icon(Icons.Default.Search, null, Modifier.size(14.dp), tint = themeColor.copy(0.5f))
+                if (isSyncing) {
+                    CircularProgressIndicator(modifier = Modifier.size(10.dp), color = themeColor, strokeWidth = 1.5.dp)
+                }
+            }
+
+            Spacer(Modifier.height(2.dp))
+
+            // Lực chiến
+            val combatPower = remember(exp, level) { (exp * 0.5 + level * 1000).toInt() }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("Lực chiến: ", color = Color.Gray, fontSize = 10.sp)
+                Text(
+                    String.format(Locale.getDefault(), "%,d", combatPower),
+                    color = GoldTien,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Bold
+                )
             }
         }
     }
@@ -469,43 +450,67 @@ fun BuffItem(icon: ImageVector, label1: String, label2: String, color: Color) {
 fun TuLuyenButtonArea(onSyncClick: () -> Unit) {
     val infiniteTransition = rememberInfiniteTransition(label = "ButtonPulse")
     val scale by infiniteTransition.animateFloat(
-        initialValue = 1f, targetValue = 1.05f,
+        initialValue = 1f, targetValue = 1.04f,
         animationSpec = infiniteRepeatable(animation = tween(1200, easing = FastOutSlowInEasing), repeatMode = RepeatMode.Reverse),
         label = "pulse"
+    )
+
+    val shimmerOffset by infiniteTransition.animateFloat(
+        initialValue = -1f, targetValue = 2f,
+        animationSpec = infiniteRepeatable(animation = tween(2500, easing = LinearEasing), repeatMode = RepeatMode.Restart),
+        label = "shimmer"
+    )
+
+    val buttonBrush = Brush.horizontalGradient(
+        0f to GoldTien.copy(0.75f),
+        (shimmerOffset.coerceIn(0f, 1f)) to Color.White.copy(0.85f),
+        1f to GoldTien.copy(0.45f)
     )
 
     Column(Modifier.fillMaxWidth().padding(16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         Box(
             Modifier
-                .fillMaxWidth(0.8f)
-                .height(80.dp)
+                .fillMaxWidth(0.85f)
+                .height(82.dp)
                 .graphicsLayer {
                     scaleX = scale
                     scaleY = scale
                 }
-                .clip(RoundedCornerShape(40.dp))
-                .background(Brush.verticalGradient(listOf(GoldTien.copy(0.8f), GoldTien.copy(0.4f))))
-                .border(2.dp, GoldTien, RoundedCornerShape(40.dp))
+                .clip(RoundedCornerShape(41.dp))
+                .background(buttonBrush)
+                .border(2.dp, GoldTien, RoundedCornerShape(41.dp))
                 .clickable { onSyncClick() }, 
             contentAlignment = Alignment.Center
         ) {
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 Text("Vận Công Luyện Khí", color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Black)
-                Text("Luyện hóa linh khí thu thập được", color = Color.White.copy(0.7f), fontSize = 10.sp)
+                Text("Luyện hóa linh khí thu thập được", color = Color.White.copy(0.85f), fontSize = 11.sp, fontWeight = FontWeight.Medium)
             }
         }
         Spacer(Modifier.height(16.dp))
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-            Button(onClick = {}, modifier = Modifier.weight(1f).height(45.dp), colors = ButtonDefaults.buttonColors(containerColor = SurfaceDark), border = BorderStroke(1.dp, PurpleQi.copy(0.3f)), shape = RoundedCornerShape(12.dp)) {
-                Icon(Icons.Default.FlashOn, null, tint = PurpleQi, modifier = Modifier.size(16.dp))
+            Button(
+                onClick = {}, 
+                modifier = Modifier.weight(1f).height(46.dp), 
+                colors = ButtonDefaults.buttonColors(containerColor = SurfaceDark), 
+                border = BorderStroke(1.dp, PurpleQi.copy(0.4f)), 
+                shape = RoundedCornerShape(12.dp)
+            ) {
+                Icon(Icons.Default.FlashOn, null, tint = PurpleQi, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(8.dp))
                 Column {
                     Text("Khiêu Chiến", fontSize = 8.sp, color = Color.Gray)
                     Text("Tâm Ma", fontSize = 12.sp, color = Color.White, fontWeight = FontWeight.Bold)
                 }
             }
-            Button(onClick = {}, modifier = Modifier.weight(1f).height(45.dp), colors = ButtonDefaults.buttonColors(containerColor = SurfaceDark), border = BorderStroke(1.dp, CyanEnergy.copy(0.3f)), shape = RoundedCornerShape(12.dp)) {
-                Icon(Icons.Default.NightsStay, null, tint = CyanEnergy, modifier = Modifier.size(16.dp))
+            Button(
+                onClick = {}, 
+                modifier = Modifier.weight(1f).height(46.dp), 
+                colors = ButtonDefaults.buttonColors(containerColor = SurfaceDark), 
+                border = BorderStroke(1.dp, CyanEnergy.copy(0.4f)), 
+                shape = RoundedCornerShape(12.dp)
+            ) {
+                Icon(Icons.Default.NightsStay, null, tint = CyanEnergy, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(8.dp))
                 Text("Công Pháp", fontSize = 12.sp, color = Color.White, fontWeight = FontWeight.Bold)
             }
@@ -733,31 +738,76 @@ fun BottomNavBar(
     onTabSelected: (Int) -> Unit,
     modifier: Modifier
 ) {
-    Row(
-        modifier
-            .fillMaxWidth()
-            .height(80.dp)
-            .background(BgDark.copy(0.95f))
-            .border(1.dp, Color.White.copy(0.05f))
-            .padding(bottom = 8.dp),
-        horizontalArrangement = Arrangement.SpaceAround, 
-        verticalAlignment = Alignment.CenterVertically
+    Surface(
+        modifier = modifier,
+        color = BgDark.copy(0.96f),
+        tonalElevation = 8.dp,
+        border = BorderStroke(1.dp, Color.White.copy(0.06f))
     ) {
-        BottomNavItem(Icons.Default.SelfImprovement, "Tu Luyện", selectedTab == 0, onClick = { onTabSelected(0) })
-        BottomNavItem(Icons.Default.EmojiEvents, "Cảnh Giới", selectedTab == 1, onClick = { onTabSelected(1) })
-        BottomNavItem(Icons.Default.Inventory2, "Túi Đồ", selectedTab == 2, onClick = { onTabSelected(2) })
-        BottomNavItem(Icons.Default.QueryStats, "Thuộc Tính", selectedTab == 4, onClick = { onTabSelected(4) }) // Tab ảo cho Thuộc tính
-        BottomNavItem(Icons.Default.Person, "Ta", selectedTab == 3, onClick = { onTabSelected(3) })
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .height(68.dp)
+                .padding(horizontal = 8.dp),
+            horizontalArrangement = Arrangement.SpaceAround, 
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            BottomNavItem(Icons.Default.SelfImprovement, "Tu Luyện", selectedTab == 0, onClick = { onTabSelected(0) })
+            BottomNavItem(Icons.Default.EmojiEvents, "Cảnh Giới", selectedTab == 1, onClick = { onTabSelected(1) })
+            BottomNavItem(Icons.Default.Inventory2, "Túi Đồ", selectedTab == 2, onClick = { onTabSelected(2) })
+            BottomNavItem(Icons.Default.QueryStats, "Thuộc Tính", selectedTab == 4, onClick = { onTabSelected(4) })
+            BottomNavItem(Icons.Default.Person, "Ta", selectedTab == 3, onClick = { onTabSelected(3) })
+        }
     }
 }
 
 @Composable
 fun BottomNavItem(icon: ImageVector, label: String, selected: Boolean = false, onClick: () -> Unit = {}) {
+    val scale by animateFloatAsState(
+        targetValue = if (selected) 1.12f else 1.0f,
+        animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessLow),
+        label = "navScale"
+    )
+
+    val iconColor by animateColorAsState(
+        targetValue = if (selected) GoldTien else Color.Gray,
+        animationSpec = tween(300),
+        label = "navColor"
+    )
+
+    val pillAlpha by animateFloatAsState(
+        targetValue = if (selected) 0.18f else 0f,
+        animationSpec = tween(300),
+        label = "pillAlpha"
+    )
+
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
-        modifier = Modifier.clickable { onClick() }
+        modifier = Modifier
+            .clip(RoundedCornerShape(16.dp))
+            .clickable { onClick() }
+            .padding(horizontal = 12.dp, vertical = 6.dp)
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+            }
     ) {
-        Icon(icon, null, tint = if(selected) GoldTien else Color.Gray)
-        Text(label, fontSize = 9.sp, color = if(selected) GoldTien else Color.Gray)
+        Box(
+            modifier = Modifier
+                .clip(CircleShape)
+                .background(GoldTien.copy(alpha = pillAlpha))
+                .padding(horizontal = 12.dp, vertical = 4.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(icon, null, tint = iconColor, modifier = Modifier.size(22.dp))
+        }
+        Spacer(Modifier.height(2.dp))
+        Text(
+            label, 
+            fontSize = 10.sp, 
+            color = iconColor, 
+            fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal
+        )
     }
 }
