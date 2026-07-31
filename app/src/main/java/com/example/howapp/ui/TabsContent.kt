@@ -15,6 +15,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -440,6 +441,9 @@ fun TabCaiDat(uiState: CultivationUiState, viewModel: CultivationViewModel, heal
 
                     Spacer(Modifier.height(16.dp))
                     Text("Phiên bản: 1.2.0-RPG", color = Color.Gray, fontSize = 11.sp)
+
+                    Spacer(Modifier.height(24.dp))
+                    MiuiPowerSavingHint()
                 }
                 3 -> {
                     AdminTestPanel(viewModel)
@@ -539,5 +543,48 @@ fun AdminTestPanel(viewModel: CultivationViewModel) {
         }
 
         Text("Gợi ý: Ma Đạo nhận x3 EXP, Tiên Đạo đột phá 100%.", color = Color.Gray, fontSize = 10.sp)
+    }
+}
+
+@Composable
+fun MiuiPowerSavingHint() {
+    val context = LocalContext.current
+    val isMiui = remember {
+        context.packageManager.hasSystemFeature("com.miui")
+    }
+
+    if (isMiui) {
+        var showDialog by remember { mutableStateOf(false) }
+        Card(
+            modifier = Modifier.fillMaxWidth(),
+            colors = CardDefaults.cardColors(containerColor = RedBlood.copy(alpha = 0.05f)),
+            border = BorderStroke(1.dp, RedBlood.copy(alpha = 0.2f))
+        ) {
+            Column(Modifier.padding(12.dp)) {
+                Text("Xiaomi/MIUI", color = RedBlood, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                Spacer(Modifier.height(4.dp))
+                Text("Nếu app đóng ngay sau khi mở, hãy tắt Tối ưu pin và bật Autostart.", color = Color.Gray, fontSize = 10.sp)
+                Spacer(Modifier.height(8.dp))
+                Button(onClick = { showDialog = true }, modifier = Modifier.fillMaxWidth(), colors = ButtonDefaults.buttonColors(containerColor = RedBlood.copy(alpha = 0.1f))) {
+                    Text("Hướng dẫn MIUI", fontSize = 10.sp, color = RedBlood)
+                }
+            }
+        }
+
+        if (showDialog) {
+            AlertDialog(
+                onDismissRequest = { showDialog = false },
+                title = { Text("Cài đặt MIUI", color = RedBlood) },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("1. Mở Cài đặt > Ứng dụng > Quản lý ứng dụng > HowAPP", color = Color.White)
+                        Text("2. Bật 'Tự động khởi động' (Autostart)", color = Color.White)
+                        Text("3. Bật 'Không tối ưu pin' (Không giới hạn)", color = Color.White)
+                        Text("4. Khóa app trong thanh gần đây", color = Color.White)
+                    }
+                },
+                confirmButton = { TextButton(onClick = { showDialog = false }) { Text("ĐÃ HIỂU", color = RedBlood) } }
+            )
+        }
     }
 }

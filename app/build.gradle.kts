@@ -5,7 +5,7 @@ plugins {
 
 android {
     namespace = "com.example.howapp"
-    compileSdk = 34
+    compileSdk = 36
 
     defaultConfig {
         applicationId = "com.example.howapp"
@@ -39,7 +39,15 @@ android {
             useLegacyPackaging = true
         }
     }
+
+    sourceSets {
+        getByName("main") {
+            jniLibs.srcDir(layout.buildDirectory.dir("generated/gdxNatives").get().asFile)
+        }
+    }
 }
+
+val gdxNatives: Configuration by configurations.creating
 
 dependencies {
     implementation(platform(libs.androidx.compose.bom))
@@ -58,20 +66,19 @@ dependencies {
     implementation(libs.androidx.work.runtime.ktx)
     implementation(libs.coil.compose)
     implementation(libs.coil.gif)
-    
-    implementation(libs.coil.compose)
-    implementation(libs.coil.gif)
-    
+
     // LibGDX Core & Android Backend (Direct strings for stability)
     val gdxVersion = "1.13.1"
     implementation("com.badlogicgames.gdx:gdx:$gdxVersion")
     implementation("com.badlogicgames.gdx:gdx-backend-android:$gdxVersion")
-    
-    // Natives (Fixed string notation)
-    implementation("com.badlogicgames.gdx:gdx-platform:$gdxVersion:natives-armeabi-v7a")
-    implementation("com.badlogicgames.gdx:gdx-platform:$gdxVersion:natives-arm64-v8a")
-    implementation("com.badlogicgames.gdx:gdx-platform:$gdxVersion:natives-x86")
-    implementation("com.badlogicgames.gdx:gdx-platform:$gdxVersion:natives-x86_64")
+
+    // Natives: extracted from these jars into jniLibs by the copyGdxNatives task below,
+    // since they ship a bare libgdx.so at the jar root rather than a standard AAR/jniLibs
+    // layout that AGP's packaging step recognizes on its own.
+    gdxNatives("com.badlogicgames.gdx:gdx-platform:$gdxVersion:natives-armeabi-v7a")
+    gdxNatives("com.badlogicgames.gdx:gdx-platform:$gdxVersion:natives-arm64-v8a")
+    gdxNatives("com.badlogicgames.gdx:gdx-platform:$gdxVersion:natives-x86")
+    gdxNatives("com.badlogicgames.gdx:gdx-platform:$gdxVersion:natives-x86_64")
 
     testImplementation(libs.junit)
     androidTestImplementation(platform(libs.androidx.compose.bom))
@@ -80,4 +87,27 @@ dependencies {
     androidTestImplementation(libs.androidx.junit)
     debugImplementation(libs.androidx.compose.ui.test.manifest)
     debugImplementation(libs.androidx.compose.ui.tooling)
+}
+
+val copyGdxNatives by tasks.registering(Copy::class) {
+    val abiForJarSuffix = mapOf(
+        "natives-armeabi-v7a.jar" to "armeabi-v7a",
+        "natives-arm64-v8a.jar" to "arm64-v8a",
+        "natives-x86_64.jar" to "x86_64",
+        "natives-x86.jar" to "x86"
+    )
+    gdxNatives.files.forEach { jar ->
+        val abi = abiForJarSuffix.entries.firstOrNull { jar.name.endsWith(it.key) }?.value
+        if (abi != null) {
+            from(zipTree(jar)) {
+                include("*.so")
+                into(abi)
+            }
+        }
+    }
+    into(layout.buildDirectory.dir("generated/gdxNatives"))
+}
+
+tasks.named("preBuild") {
+    dependsOn(copyGdxNatives)
 }

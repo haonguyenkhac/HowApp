@@ -2,17 +2,37 @@ package com.example.howapp
 
 import android.bluetooth.BluetoothManager
 import android.content.Context
+import android.content.Intent
+import android.os.Build
 import android.os.Bundle
+import android.os.PowerManager
+import android.provider.Settings
 import android.util.Log
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.Button
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
-import androidx.compose.ui.Modifier
 import androidx.health.connect.client.HealthConnectClient
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
@@ -21,21 +41,19 @@ import androidx.work.*
 import com.example.howapp.data.BleManager
 import com.example.howapp.data.HealthManager
 import com.example.howapp.data.SyncWorker
+import com.example.howapp.gdx.LibGdxInitializer
 import com.example.howapp.ui.CultivationScreen
 import com.example.howapp.ui.theme.BgDark
 import com.example.howapp.viewmodel.CultivationViewModel
-import com.example.howapp.gdx.LibGdxInitializer
+import kotlinx.coroutines.delay
 
 class MainActivity : ComponentActivity() {
     private var healthConnectStatus: Int = HealthConnectClient.SDK_UNAVAILABLE
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        
-        // --- NẠP THƯ VIỆN NATIVE ĐỒ HỌA (GIẢI QUYẾT CRASH ANDROID 14) ---
+
         LibGdxInitializer.load()
-        
-        // --- ẨN PHÍM ĐIỀU HƯỚNG VÀ THANH TRẠNG THÁI (IMMERSIVE MODE) ---
         WindowCompat.setDecorFitsSystemWindows(window, false)
         WindowInsetsControllerCompat(window, window.decorView).let { controller ->
             controller.hide(WindowInsetsCompat.Type.systemBars())
@@ -46,10 +64,10 @@ class MainActivity : ComponentActivity() {
         val healthConnectClient = if (healthConnectStatus == HealthConnectClient.SDK_AVAILABLE) {
             HealthConnectClient.getOrCreate(this)
         } else null
-        
+
         val bluetoothManager = getSystemService(Context.BLUETOOTH_SERVICE) as BluetoothManager
         val bluetoothAdapter = bluetoothManager.adapter
-        
+
         val sharedPrefs = getSharedPreferences("CultivationPrefs", Context.MODE_PRIVATE)
         val healthManager = HealthManager(healthConnectClient)
         val bleManager = BleManager(this, bluetoothAdapter)
@@ -59,14 +77,57 @@ class MainActivity : ComponentActivity() {
         setContent {
             MaterialTheme {
                 Surface(modifier = Modifier.fillMaxSize(), color = BgDark) {
-                    val viewModel: CultivationViewModel = viewModel(
-                        factory = object : ViewModelProvider.Factory {
-                            override fun <T : ViewModel> create(modelClass: Class<T>): T {
-                                return CultivationViewModel(sharedPrefs, healthManager, bleManager) as T
-                            }
-                        }
+                    CultivationAppEntry(
+                        sharedPrefs = sharedPrefs,
+                        healthManager = healthManager,
+                        bleManager = bleManager,
+                        healthConnectStatus = healthConnectStatus
                     )
-                    CultivationScreen(viewModel, healthConnectStatus)
+                }
+            }
+        }
+
+        requestIgnoreBatteryOptimizations()
+    }
+
+    @Composable
+    private fun CultivationAppEntry(
+        sharedPrefs: android.content.SharedPreferences,
+        healthManager: HealthManager,
+        bleManager: BleManager,
+        healthConnectStatus: Int
+    ) {
+        val context = LocalContext.current
+        val gdxWarningShown = remember { mutableStateOf(false) }
+
+        LaunchedEffect(Unit) {
+            delay(1500)
+            if (!gdxWarningShown.value && !LibGdxInitializer.isLoaded) {
+                Log.w("MainActivity", "LibGDX not loaded, app continues with shader fallback.")
+                gdxWarningShown.value = true
+            }
+        }
+
+        val viewModel: CultivationViewModel = viewModel(
+            factory = object : ViewModelProvider.Factory {
+                override fun <T : ViewModel> create(modelClass: Class<T>): T {
+                    return CultivationViewModel(sharedPrefs, healthManager, bleManager) as T
+                }
+            }
+        )
+        CultivationScreen(viewModel, healthConnectStatus)
+    }
+
+    private fun requestIgnoreBatteryOptimizations() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
+            if (!pm.isIgnoringBatteryOptimizations(packageName)) {
+                try {
+                    startActivity(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS).apply {
+                        data = android.net.Uri.parse("package:$packageName")
+                    })
+                } catch (e: Exception) {
+                    Log.w("MainActivity", "Cannot request ignore battery optimizations", e)
                 }
             }
         }

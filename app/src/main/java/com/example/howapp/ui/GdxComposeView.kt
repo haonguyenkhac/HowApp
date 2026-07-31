@@ -9,6 +9,7 @@ import com.badlogic.gdx.ApplicationListener
 import com.badlogic.gdx.backends.android.AndroidApplicationConfiguration
 import com.badlogic.gdx.backends.android.AndroidFragmentApplication
 import com.example.howapp.gdx.LibGdxInitializer
+import android.util.Log
 
 @Composable
 fun GdxComposeView(
@@ -23,25 +24,38 @@ fun GdxComposeView(
         b = 8
     }
 ) {
-    // Explicitly load native library before creating view on Java 17
     LibGdxInitializer.load()
+
+    if (!LibGdxInitializer.isLoaded) {
+        Log.w("GdxComposeView", "LibGDX not loaded, skipping GDX view.")
+        return
+    }
 
     AndroidView(
         modifier = modifier,
-        factory = { _ ->
-            val bridge = object : AndroidFragmentApplication() {
-                fun createView(): View {
-                    return initializeForView(listener, config)
+        factory = { context ->
+            try {
+                val bridge = object : AndroidFragmentApplication() {
+                    fun createView(): View {
+                        return initializeForView(listener, config)
+                    }
                 }
+                bridge.createView()
+            } catch (e: Throwable) {
+                Log.e("GdxComposeView", "Failed to create GDX view", e)
+                View(context)
             }
-            bridge.createView()
         },
         update = { _ -> }
     )
-    
+
     DisposableEffect(Unit) {
         onDispose {
-            listener.dispose()
+            try {
+                listener.dispose()
+            } catch (e: Throwable) {
+                Log.e("GdxComposeView", "Error disposing GDX listener", e)
+            }
         }
     }
 }
