@@ -37,8 +37,7 @@ class SyncWorker(
                 putInt("steps", result.steps)
                 putFloat("calories", result.calories)
                 putInt("heartRate", result.heartRate)
-                putInt("totalExp", result.steps) // Giả định EXP tính theo bước chân
-                
+
                 // Lưu thêm các trường mới
                 putInt("REAL_STEPS", result.steps)
                 putInt("REAL_HR", result.heartRate)

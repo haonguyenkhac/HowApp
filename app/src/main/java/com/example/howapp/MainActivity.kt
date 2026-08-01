@@ -45,6 +45,7 @@ import com.example.howapp.gdx.LibGdxInitializer
 import com.example.howapp.ui.CultivationScreen
 import com.example.howapp.ui.theme.BgDark
 import com.example.howapp.viewmodel.CultivationViewModel
+import com.example.howapp.viewmodel.MapViewModel
 import kotlinx.coroutines.delay
 
 class MainActivity : ComponentActivity() {
@@ -115,7 +116,15 @@ class MainActivity : ComponentActivity() {
                 }
             }
         )
-        CultivationScreen(viewModel, healthConnectStatus)
+        val mapViewModel: MapViewModel = viewModel(
+            factory = object : ViewModelProvider.Factory {
+                override fun <T : ViewModel> create(modelClass: Class<T>): T {
+                    val database = (context.applicationContext as HowApp).database
+                    return MapViewModel(context.applicationContext, database.mapDao()) as T
+                }
+            }
+        )
+        CultivationScreen(viewModel, mapViewModel, healthConnectStatus)
     }
 
     private fun requestIgnoreBatteryOptimizations() {

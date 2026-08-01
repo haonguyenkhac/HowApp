@@ -18,6 +18,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.howapp.viewmodel.CultivationViewModel
+import com.example.howapp.viewmodel.MapViewModel
 import com.example.howapp.ui.theme.*
 import com.example.howapp.data.QiType
 import android.net.Uri
@@ -26,9 +27,34 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.ui.platform.LocalContext
 
 @Composable
-fun CultivationScreen(viewModel: CultivationViewModel, healthConnectStatus: Int) {
+fun CultivationScreen(viewModel: CultivationViewModel, mapViewModel: MapViewModel, healthConnectStatus: Int) {
     val uiState by viewModel.uiState.collectAsState()
+    val mapUiState by mapViewModel.uiState.collectAsState()
     val level = uiState.level
+
+    fun bonusFor(stat: com.example.howapp.data.map.StatType): Float = mapUiState.equippedStatBonuses[stat] ?: 0f
+    val effectiveStats = com.example.howapp.viewmodel.PlayerBattleStats(
+        level = uiState.level,
+        str = uiState.statSTR + bonusFor(com.example.howapp.data.map.StatType.STR),
+        dex = uiState.statDEX + bonusFor(com.example.howapp.data.map.StatType.DEX),
+        con = uiState.statCON + bonusFor(com.example.howapp.data.map.StatType.CON),
+        int = uiState.statINT + bonusFor(com.example.howapp.data.map.StatType.INT),
+        wis = uiState.statWIS + bonusFor(com.example.howapp.data.map.StatType.WIS),
+        wil = uiState.statWIL + bonusFor(com.example.howapp.data.map.StatType.WIL),
+        cha = uiState.statCHA + bonusFor(com.example.howapp.data.map.StatType.CHA),
+        luk = uiState.statLUK + bonusFor(com.example.howapp.data.map.StatType.LUK),
+        per = uiState.statPER + bonusFor(com.example.howapp.data.map.StatType.PER),
+        res = uiState.statRES + bonusFor(com.example.howapp.data.map.StatType.RES)
+    )
+
+    // Trận đấu thắng cộng EXP qua adminAddExp (API sẵn có) — chỉ chạy đúng 1 lần khi outcome chuyển sang VICTORY.
+    LaunchedEffect(mapUiState.battleState?.outcome) {
+        val battle = mapUiState.battleState
+        if (battle?.outcome == com.example.howapp.viewmodel.BattleOutcome.VICTORY) {
+            viewModel.adminAddExp(battle.rewardExp)
+            mapViewModel.grantBattleRewardCurrency()
+        }
+    }
 
     Box(Modifier.fillMaxSize()) {
         // LỚP 1: MÀN HÌNH CHÍNH
@@ -37,9 +63,10 @@ fun CultivationScreen(viewModel: CultivationViewModel, healthConnectStatus: Int)
                 when (uiState.selectedTab) {
                     0 -> TabTuLuyen(uiState, viewModel)
                     1 -> TabCanhGioi(uiState, viewModel)
-                    2 -> TabTuiDo()
+                    2 -> TabTuiDo(mapUiState.caughtPets, mapUiState.currency, onToggleEquip = mapViewModel::togglePetEquipped)
                     3 -> TabCaiDat(uiState, viewModel, healthConnectStatus)
                     4 -> Box(Modifier.fillMaxSize()) { /* Placeholder để hiển thị lớp 5 */ }
+                    5 -> LocationPermissionGate(mapViewModel) { MapScreen(mapViewModel, effectiveStats) }
                 }
             }
             BottomNavBar(
@@ -238,10 +265,20 @@ fun CategoryTab(label: String, selected: Boolean, modifier: Modifier, onClick: (
             .height(40.dp)
             .background(if (selected) GoldTien.copy(0.1f) else Color.Transparent, MaterialTheme.shapes.medium)
             .background(if (selected) Color.Transparent else Color.White.copy(0.05f), MaterialTheme.shapes.medium)
-            .clickable { onClick() },
+            .clickable { onClick() }
+            .padding(horizontal = 2.dp),
         contentAlignment = Alignment.Center
     ) {
-        Text(label, color = if (selected) GoldTien else Color.Gray, fontSize = 12.sp, fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal)
+        Text(
+            label,
+            color = if (selected) GoldTien else Color.Gray,
+            fontSize = 11.sp,
+            fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
+            maxLines = 1,
+            softWrap = false,
+            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+            textAlign = androidx.compose.ui.text.style.TextAlign.Center
+        )
     }
 }
 

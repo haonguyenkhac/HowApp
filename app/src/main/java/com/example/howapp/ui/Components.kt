@@ -749,21 +749,22 @@ fun BottomNavBar(
                 .fillMaxWidth()
                 .navigationBarsPadding()
                 .height(68.dp)
-                .padding(horizontal = 8.dp),
-            horizontalArrangement = Arrangement.SpaceAround, 
+                .padding(horizontal = 4.dp),
+            horizontalArrangement = Arrangement.SpaceAround,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            BottomNavItem(Icons.Default.SelfImprovement, "Tu Luyện", selectedTab == 0, onClick = { onTabSelected(0) })
-            BottomNavItem(Icons.Default.EmojiEvents, "Cảnh Giới", selectedTab == 1, onClick = { onTabSelected(1) })
-            BottomNavItem(Icons.Default.Inventory2, "Túi Đồ", selectedTab == 2, onClick = { onTabSelected(2) })
-            BottomNavItem(Icons.Default.QueryStats, "Thuộc Tính", selectedTab == 4, onClick = { onTabSelected(4) })
-            BottomNavItem(Icons.Default.Person, "Ta", selectedTab == 3, onClick = { onTabSelected(3) })
+            BottomNavItem(Icons.Default.SelfImprovement, "Tu Luyện", selectedTab == 0, Modifier.weight(1f), onClick = { onTabSelected(0) })
+            BottomNavItem(Icons.Default.EmojiEvents, "Cảnh Giới", selectedTab == 1, Modifier.weight(1f), onClick = { onTabSelected(1) })
+            BottomNavItem(Icons.Default.Inventory2, "Túi Đồ", selectedTab == 2, Modifier.weight(1f), onClick = { onTabSelected(2) })
+            BottomNavItem(Icons.Default.Explore, "Bản Đồ", selectedTab == 5, Modifier.weight(1f), onClick = { onTabSelected(5) })
+            BottomNavItem(Icons.Default.QueryStats, "Thuộc Tính", selectedTab == 4, Modifier.weight(1f), onClick = { onTabSelected(4) })
+            BottomNavItem(Icons.Default.Person, "Ta", selectedTab == 3, Modifier.weight(1f), onClick = { onTabSelected(3) })
         }
     }
 }
 
 @Composable
-fun BottomNavItem(icon: ImageVector, label: String, selected: Boolean = false, onClick: () -> Unit = {}) {
+fun BottomNavItem(icon: ImageVector, label: String, selected: Boolean = false, modifier: Modifier = Modifier, onClick: () -> Unit = {}) {
     val scale by animateFloatAsState(
         targetValue = if (selected) 1.12f else 1.0f,
         animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessLow),
@@ -784,10 +785,10 @@ fun BottomNavItem(icon: ImageVector, label: String, selected: Boolean = false, o
 
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
-        modifier = Modifier
+        modifier = modifier
             .clip(RoundedCornerShape(16.dp))
             .clickable { onClick() }
-            .padding(horizontal = 12.dp, vertical = 6.dp)
+            .padding(horizontal = 4.dp, vertical = 6.dp)
             .graphicsLayer {
                 scaleX = scale
                 scaleY = scale
@@ -797,17 +798,21 @@ fun BottomNavItem(icon: ImageVector, label: String, selected: Boolean = false, o
             modifier = Modifier
                 .clip(CircleShape)
                 .background(GoldTien.copy(alpha = pillAlpha))
-                .padding(horizontal = 12.dp, vertical = 4.dp),
+                .padding(horizontal = 8.dp, vertical = 4.dp),
             contentAlignment = Alignment.Center
         ) {
-            Icon(icon, null, tint = iconColor, modifier = Modifier.size(22.dp))
+            Icon(icon, null, tint = iconColor, modifier = Modifier.size(20.dp))
         }
         Spacer(Modifier.height(2.dp))
         Text(
-            label, 
-            fontSize = 10.sp, 
-            color = iconColor, 
-            fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal
+            label,
+            fontSize = 9.sp,
+            color = iconColor,
+            fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
+            maxLines = 1,
+            softWrap = false,
+            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+            textAlign = androidx.compose.ui.text.style.TextAlign.Center
         )
     }
 }

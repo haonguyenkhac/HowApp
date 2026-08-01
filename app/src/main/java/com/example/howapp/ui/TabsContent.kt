@@ -4,6 +4,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -308,13 +309,80 @@ fun TabCanhGioi(uiState: CultivationUiState, viewModel: CultivationViewModel) {
 }
 
 @Composable
-fun TabTuiDo() {
-    Box(modifier = Modifier.fillMaxSize().background(BgDark), contentAlignment = Alignment.Center) {
-        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            Icon(Icons.Default.Inventory2, null, modifier = Modifier.size(64.dp), tint = Color.Gray.copy(alpha = 0.3f))
-            Text("Túi đồ trống không", color = Color.Gray)
-            Text("Hãy tu luyện để tìm kiếm linh bảo", color = Color.Gray, fontSize = 12.sp)
+fun TabTuiDo(
+    caughtPets: List<com.example.howapp.data.map.LinhThuEntity> = emptyList(),
+    currency: com.example.howapp.data.map.PlayerCurrencyEntity? = null,
+    onToggleEquip: (Long, Boolean) -> Unit = { _, _ -> }
+) {
+    Column(modifier = Modifier.fillMaxSize().background(BgDark)) {
+        Row(
+            Modifier.fillMaxWidth().padding(16.dp),
+            horizontalArrangement = Arrangement.SpaceEvenly
+        ) {
+            CurrencyBadge("💎", currency?.linhThach ?: 0, "Linh Thạch")
+            CurrencyBadge("🔮", currency?.yeuDan ?: 0, "Yêu Đan")
+            CurrencyBadge("📜", currency?.buaThuPhuc ?: 0, "Bùa Thu Phục")
         }
+
+        if (caughtPets.isEmpty()) {
+            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Icon(Icons.Default.Inventory2, null, modifier = Modifier.size(64.dp), tint = Color.Gray.copy(alpha = 0.3f))
+                    Text("Túi đồ trống không", color = Color.Gray)
+                    Text("Hãy dò tìm trên Bản Đồ để thu phục linh thú", color = Color.Gray, fontSize = 12.sp)
+                }
+            }
+        } else {
+            Text(
+                "LINH THÚ CÁC",
+                color = GoldTien,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier.padding(horizontal = 16.dp)
+            )
+            androidx.compose.foundation.lazy.LazyColumn(
+                modifier = Modifier.fillMaxSize().padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                items(caughtPets) { pet ->
+                    val def = com.example.howapp.data.map.MonsterCatalog.byId(pet.monsterDefId)
+                    Row(
+                        Modifier.fillMaxWidth()
+                            .background(
+                                if (pet.equipped) GoldTien.copy(0.08f) else Color.White.copy(0.05f),
+                                MaterialTheme.shapes.medium
+                            )
+                            .padding(12.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(Icons.Default.Pets, null, tint = GoldTien, modifier = Modifier.size(28.dp))
+                        Spacer(Modifier.width(12.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text(pet.nickname ?: def?.displayName ?: "Linh thú vô danh", color = Color.White, fontWeight = FontWeight.Bold)
+                            Text(
+                                "${def?.rarity ?: ""} · ${def?.element ?: ""}" +
+                                    (def?.statBonusType?.let { " · +${def.statBonusAmount.toInt()} $it" } ?: ""),
+                                color = Color.Gray,
+                                fontSize = 11.sp
+                            )
+                        }
+                        androidx.compose.material3.Switch(
+                            checked = pet.equipped,
+                            onCheckedChange = { onToggleEquip(pet.uid, it) },
+                            colors = androidx.compose.material3.SwitchDefaults.colors(checkedTrackColor = GoldTien)
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CurrencyBadge(emoji: String, amount: Int, label: String) {
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        Text("$emoji $amount", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+        Text(label, color = Color.Gray, fontSize = 9.sp)
     }
 }
 
