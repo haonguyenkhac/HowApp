@@ -14,6 +14,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.*
@@ -261,58 +262,54 @@ fun LinhCanVisualization(
         label = "animatedProgress"
     )
 
-    Box(
+    // Chia hai vùng dứt khoát bằng Column: hình ở trên, chữ ở dưới.
+    //
+    // Bản trước xếp mọi thứ trong một Box rồi neo chữ vào BottomCenter, mà lại khai báo cứng
+    // height(390.dp) trong khi chỗ gọi chỉ cấp 320.dp — thừa 70dp nên khối chữ bị đẩy đè lên
+    // giữa mặt nhân vật. Column thì không thể chồng lấn, dù khung cao bao nhiêu.
+    Column(
         modifier = Modifier
             .fillMaxWidth()
-            .height(390.dp)
+            .fillMaxHeight()
             .clickable { onSyncClick() },
-        contentAlignment = Alignment.Center
+        horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        // --- 1. BÁT QUÁI ÂM DƯƠNG TRẬN - BẦU TRỜI PHÍA TRÊN (NHẤT NIỆM TIÊU DAO) ---
-        TaiJiBaguaDisc(
-            modifier = Modifier
-                .size(260.dp)
-                .align(Alignment.TopCenter)
-                .offset(y = 10.dp),
-            color = themeColor
-        )
+        // --- VÙNG HÌNH: chiếm hết chỗ còn lại sau khi chữ đã lấy phần của nó ---
+        Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
 
-        // --- 2. HỆ THỐNG GDX / SHADER NỀN ---
-        if (isGdxReady) {
-            LinhCanGdxVisualization(isSyncing, level, path, Modifier.matchParentSize())
+            // Bát quái trận làm nền, lùi ra sau và mờ đi để không tranh với nhân vật.
+            TaiJiBaguaDisc(
+                modifier = Modifier.fillMaxHeight(0.92f).aspectRatio(1f).alpha(0.45f),
+                color = themeColor
+            )
+
+            if (isGdxReady) {
+                LinhCanGdxVisualization(isSyncing, level, path, Modifier.matchParentSize())
+            }
+
+            Starfield(Modifier.fillMaxSize())
+            AscendingQiWisps(Modifier.fillMaxSize(), color = themeColor, isSyncing = isSyncing)
+
+            // Vòng tiến trình tu vi, nằm sát ngoài nhân vật.
+            CircularProgressIndicator(
+                progress = { animatedProgress },
+                modifier = Modifier.fillMaxHeight(0.86f).aspectRatio(1f),
+                color = themeColor,
+                strokeWidth = 3.dp,
+                trackColor = Color.White.copy(alpha = 0.08f)
+            )
+
+            // Nhân vật: tạo hình riêng theo từng con đường tu hành.
+            CultivatorFigure(
+                path = path,
+                isSyncing = isSyncing,
+                modifier = Modifier.fillMaxHeight(0.78f).aspectRatio(1f)
+            )
         }
 
-        // Starfield & Linh Khí Thăng Hoa
-        Starfield(Modifier.fillMaxSize())
-        AscendingQiWisps(Modifier.fillMaxSize(), color = themeColor, isSyncing = isSyncing)
-
-        // --- 3. NHÂN VẬT TU SĨ TỌA THIỀN & ĐAN ĐIỀN LINH CẦU (CENTER) ---
-        MeditatingCultivator(
-            modifier = Modifier
-                .size(260.dp)
-                .align(Alignment.Center)
-                .offset(y = 15.dp),
-            themeColor = themeColor,
-            isSyncing = isSyncing
-        )
-
-        // Vòng Hào Quang Tiến Trình Tu Vi quanh Nhân Vật
-        CircularProgressIndicator(
-            progress = { animatedProgress },
-            modifier = Modifier
-                .size(230.dp)
-                .align(Alignment.Center)
-                .offset(y = 15.dp),
-            color = themeColor,
-            strokeWidth = 3.5.dp,
-            trackColor = Color.White.copy(alpha = 0.08f)
-        )
-
-        // --- 4. THÔNG TIN TU VI NHẤT NIỆM TIÊU DAO (BOTTOM BAR) ---
+        // --- VÙNG CHỮ: cao vừa đủ nội dung, không bao giờ bị hình lấn vào ---
         Column(
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .padding(bottom = 8.dp),
+            modifier = Modifier.padding(top = 4.dp, bottom = 8.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             val percent = remember(animatedProgress) { (animatedProgress * 100).toInt() }
@@ -333,10 +330,10 @@ fun LinhCanVisualization(
             Box(
                 modifier = Modifier
                     .width(220.dp)
-                    .height(14.dp)
-                    .clip(RoundedCornerShape(7.dp))
+                    .height(10.dp)
+                    .clip(RoundedCornerShape(5.dp))
                     .background(Color.Black.copy(alpha = 0.6f))
-                    .border(1.dp, themeColor.copy(alpha = 0.4f), RoundedCornerShape(7.dp)),
+                    .border(1.dp, themeColor.copy(alpha = 0.4f), RoundedCornerShape(5.dp)),
                 contentAlignment = Alignment.CenterStart
             ) {
                 Box(
@@ -350,16 +347,21 @@ fun LinhCanVisualization(
                             )
                         )
                 )
-                Text(
-                    text = "${animatedCountText(exp)} / ${String.format(Locale.getDefault(), "%,d", expGoal)} ($percent%)",
-                    color = Color.White,
-                    fontSize = 8.5.sp,
-                    fontWeight = FontWeight.Bold,
-                    modifier = Modifier.align(Alignment.Center)
-                )
             }
 
-            Spacer(Modifier.height(6.dp))
+            Spacer(Modifier.height(3.dp))
+
+            // Số EXP đặt **ngoài** thanh, không nhồi vào trong.
+            // Nhồi vào trong thì chiều cao chữ phụ thuộc cỡ chữ hệ thống: máy đặt cỡ chữ lớn là
+            // chữ vượt quá thanh và bị cắt ngang — đúng lỗi thấy trên máy thật.
+            Text(
+                text = "${animatedCountText(exp)} / ${String.format(Locale.getDefault(), "%,d", expGoal)}  ($percent%)",
+                color = Color.White.copy(alpha = 0.85f),
+                fontSize = 10.sp,
+                fontWeight = FontWeight.Bold
+            )
+
+            Spacer(Modifier.height(4.dp))
 
             // Tốc Độ Tu Luyện & Chu Thiên
             Row(verticalAlignment = Alignment.CenterVertically) {

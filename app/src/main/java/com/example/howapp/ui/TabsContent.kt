@@ -146,7 +146,9 @@ fun TabTuLuyen(
         item { Box(Modifier.enterFromBottom(0)) { HeavenlyEyeSection(uiState.currentWeather) } }
 
         item {
-            Box(modifier = Modifier.fillMaxWidth().height(320.dp)) {
+            // 420dp: hình cần khoảng 320 cho tỉ lệ dễ coi, cộng ~100 cho khối chữ bên dưới.
+            // Trước đây chỉ cấp 320 trong khi bên trong khai báo cứng 390 nên chữ đè lên hình.
+            Box(modifier = Modifier.fillMaxWidth().height(420.dp)) {
                 LinhCanVisualization(
                     isSyncing = uiState.isSyncing,
                     exp = uiState.totalExp.toInt(),
@@ -157,8 +159,14 @@ fun TabTuLuyen(
                     onSyncClick = { viewModel.triggerSync() }
                 )
                 
+                // Hai cột icon căn giữa theo cả khung 420dp, nhưng vùng hình chỉ chiếm phần trên
+                // (~310dp) vì khối chữ đã lấy phần dưới. Không nhấc lên thì nhãn cuối cột tụt
+                // xuống sát tên cảnh giới — đúng chỗ "Thuộc Tính" bị chen vào chữ.
+                val sideColumnLift = (-48).dp
+
                 Column(
-                    Modifier.padding(start = 16.dp).align(Alignment.CenterStart).width(60.dp),
+                    Modifier.padding(start = 16.dp).align(Alignment.CenterStart)
+                        .offset(y = sideColumnLift).width(60.dp),
                     verticalArrangement = Arrangement.spacedBy(24.dp),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
@@ -167,7 +175,8 @@ fun TabTuLuyen(
                 }
 
                 Column(
-                    Modifier.padding(end = 16.dp).align(Alignment.CenterEnd).width(60.dp),
+                    Modifier.padding(end = 16.dp).align(Alignment.CenterEnd)
+                        .offset(y = sideColumnLift).width(60.dp),
                     verticalArrangement = Arrangement.spacedBy(16.dp),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
