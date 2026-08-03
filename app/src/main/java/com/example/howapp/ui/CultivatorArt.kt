@@ -5,8 +5,14 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.platform.LocalContext
+import com.example.howapp.ui.sprite.MonsterVisual
+import com.example.howapp.ui.sprite.SpriteRegistry
+import com.example.howapp.ui.sprite.SpriteState
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -99,6 +105,20 @@ private fun artFor(path: CultivationPath): PathArt = when (path) {
     )
 }
 
+/**
+ * Mã sprite cho từng con đường. Thả tranh vẽ tay vào `assets/sprites/` theo đúng quy ước
+ * (ví dụ `cultivator_orthodox_idle_4x2.png`) là nhân vật vector dưới đây **tự động được thay
+ * thế** bằng tranh, không cần sửa một dòng code nào.
+ *
+ * Đây là con đường duy nhất để đạt tới chất lượng hình ảnh của các game tu tiên vẽ tay: hình
+ * vector vẽ bằng Canvas dù tinh chỉnh đến đâu cũng không thành tranh vẽ được.
+ */
+private fun spriteIdFor(path: CultivationPath): String = when (path) {
+    CultivationPath.ORTHODOX -> "cultivator_orthodox"
+    CultivationPath.DEMONIC -> "cultivator_demonic"
+    CultivationPath.CHAOS -> "cultivator_chaos"
+}
+
 @Composable
 fun CultivatorFigure(
     path: CultivationPath,
@@ -106,6 +126,24 @@ fun CultivatorFigure(
     modifier: Modifier = Modifier
 ) {
     val art = artFor(path)
+    val context = LocalContext.current
+    val spriteId = spriteIdFor(path)
+
+    // Có tranh vẽ thì dùng tranh, giữ lại hào quang/khí phía sau để vẫn có chuyển động.
+    LaunchedEffect(Unit) { SpriteRegistry.ensureScanned(context) }
+    val hasArt = remember(spriteId) { SpriteRegistry.hasSprite(spriteId, SpriteState.IDLE) }
+    if (hasArt) {
+        Box(modifier, contentAlignment = Alignment.Center) {
+            MonsterVisual(
+                defId = spriteId,
+                emojiFallback = "🧘",
+                sizeDp = 200,
+                state = if (isSyncing) SpriteState.ATTACK else SpriteState.IDLE,
+                modifier = Modifier.fillMaxSize()
+            )
+        }
+        return
+    }
     val transition = rememberInfiniteTransition(label = "Cultivator")
 
     // Thở: cả thân nhấc lên hạ xuống rất nhẹ. Đây là thứ khiến hình trông sống mà không ồn ào.

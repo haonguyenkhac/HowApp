@@ -69,6 +69,26 @@ bc_co_tien_dong_phu     ⛩️ Cổ Tiên Động Phủ
 bc_thien_thach_linh_mo  ☄️ Thiên Thạch Linh Mỏ
 ```
 
+## Nhân vật tu sĩ (ưu tiên cao nhất nếu muốn giống game vẽ tay)
+
+Nhân vật ở tab Tu Luyện hiện là **hình vector vẽ bằng Canvas**. Vector dù tinh chỉnh đến đâu
+cũng không thành tranh vẽ được — muốn đạt chất lượng như Nhất Niệm Tiêu Dao thì phải thay bằng
+tranh. Thả file vào là tự động thay, không sửa code:
+
+```
+cultivator_orthodox_idle_4x2.png    Tiên Đạo — bạch y kim tuyến, thanh tĩnh
+cultivator_demonic_idle_4x2.png     Ma Đạo — hắc bào huyết văn, sừng
+cultivator_chaos_idle_4x2.png       Song Tu — nửa đen nửa trắng
+```
+
+Thêm `_attack_` cho trạng thái đang luyện công (lúc bấm Vận Công Luyện Khí).
+
+Kích thước nên **256×256 hoặc 384×384 mỗi frame** — nhân vật hiển thị lớn nhất ở tab Tu Luyện
+(~200dp). Nền trong suốt, nhân vật ngồi xếp bằng, chừa khoảng trống quanh cho hào quang.
+
+Lưu ý: nền (trời, núi, mây, sương, hoa bay) và hào quang **vẫn do code vẽ** và vẫn chạy phía
+sau tranh, nên tranh chỉ cần vẽ nhân vật, không cần vẽ cảnh.
+
 ## Chỗ sprite được dùng
 
 Tất cả đi qua một composable duy nhất là `MonsterVisual`, nên thả file vào là hiện ở mọi nơi:

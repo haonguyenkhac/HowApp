@@ -22,6 +22,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -277,9 +278,13 @@ fun LinhCanVisualization(
         // --- VÙNG HÌNH: chiếm hết chỗ còn lại sau khi chữ đã lấy phần của nó ---
         Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
 
+            // Nền nhiều lớp vẽ trước tiên: trời, trăng, ba dãy núi thị sai, mây, sương, hoa bay.
+            // Thiếu lớp này thì nhân vật như bị dán lên một mảng đen phẳng.
+            CultivationBackdrop(path = path, modifier = Modifier.matchParentSize())
+
             // Bát quái trận làm nền, lùi ra sau và mờ đi để không tranh với nhân vật.
             TaiJiBaguaDisc(
-                modifier = Modifier.fillMaxHeight(0.92f).aspectRatio(1f).alpha(0.45f),
+                modifier = Modifier.fillMaxHeight(0.92f).aspectRatio(1f).alpha(0.35f),
                 color = themeColor
             )
 
@@ -290,13 +295,18 @@ fun LinhCanVisualization(
             Starfield(Modifier.fillMaxSize())
             AscendingQiWisps(Modifier.fillMaxSize(), color = themeColor, isSyncing = isSyncing)
 
-            // Vòng tiến trình tu vi, nằm sát ngoài nhân vật.
+            // Vòng tiến trình tu vi, hugging sát nhân vật.
+            //
+            // Ba con số dưới đây đều đã hạ so với bản trước, vì ở mức tiến trình cao vòng này
+            // biến thành một vệt đậm cắt ngang khung và đè lên các nút hai bên: bán kính thu
+            // vào để không chạm nút, nét mảnh lại và làm mờ để nó là **viền** quanh nhân vật
+            // chứ không phải một cung đồ hoạ tranh chú ý với chính nhân vật.
             CircularProgressIndicator(
                 progress = { animatedProgress },
-                modifier = Modifier.fillMaxHeight(0.86f).aspectRatio(1f),
+                modifier = Modifier.fillMaxHeight(0.66f).aspectRatio(1f).alpha(0.55f),
                 color = themeColor,
-                strokeWidth = 3.dp,
-                trackColor = Color.White.copy(alpha = 0.08f)
+                strokeWidth = 2.dp,
+                trackColor = Color.White.copy(alpha = 0.06f)
             )
 
             // Nhân vật: tạo hình riêng theo từng con đường tu hành.
@@ -314,13 +324,18 @@ fun LinhCanVisualization(
         ) {
             val percent = remember(animatedProgress) { (animatedProgress * 100).toInt() }
 
-            // Tên Cảnh Giới Tu Luyện
+            // Tên Cảnh Giới Tu Luyện.
+            //
+            // Dùng font có chân: các game tu tiên vẽ tay đều đặt tiêu đề bằng thư pháp hoặc
+            // font có chân, còn sans-serif mặc định của hệ thống cho cảm giác app tiện ích.
+            // FontFamily.Serif là font hệ thống nên không tốn dung lượng và có đủ dấu tiếng Việt.
             Text(
                 text = RealmSystem.getFullRealmName(level),
                 color = Color.White,
-                fontSize = 20.sp,
-                fontWeight = FontWeight.ExtraBold,
-                letterSpacing = 1.sp
+                fontSize = 21.sp,
+                fontWeight = FontWeight.Bold,
+                fontFamily = FontFamily.Serif,
+                letterSpacing = 1.5.sp
             )
 
             Spacer(Modifier.height(4.dp))
