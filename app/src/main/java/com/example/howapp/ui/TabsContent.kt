@@ -104,7 +104,12 @@ fun LinhCanShaderVisualization(
 }
 
 @Composable
-fun TabTuLuyen(uiState: CultivationUiState, viewModel: CultivationViewModel) {
+fun TabTuLuyen(
+    uiState: CultivationUiState,
+    viewModel: CultivationViewModel,
+    claimableQuestCount: Int = 0,
+    onQuestClick: () -> Unit = {}
+) {
     val level = uiState.level
     
     val themeColor = remember(uiState.currentPath) {
@@ -138,7 +143,7 @@ fun TabTuLuyen(uiState: CultivationUiState, viewModel: CultivationViewModel) {
             )
         }
         
-        item { HeavenlyEyeSection(uiState.currentWeather) }
+        item { Box(Modifier.enterFromBottom(0)) { HeavenlyEyeSection(uiState.currentWeather) } }
 
         item {
             Box(modifier = Modifier.fillMaxWidth().height(320.dp)) {
@@ -157,8 +162,8 @@ fun TabTuLuyen(uiState: CultivationUiState, viewModel: CultivationViewModel) {
                     verticalArrangement = Arrangement.spacedBy(24.dp),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
-                    MenuIcon(Icons.Default.Assignment, "Nhiệm Vụ")
-                    MenuIcon(Icons.Default.Inventory2, "Túi Đồ")
+                    QuestMenuIcon(claimableQuestCount, onClick = onQuestClick)
+                    MenuIcon(Icons.Default.Inventory2, "Túi Đồ", onClick = { viewModel.setSelectedTab(2) })
                 }
 
                 Column(
@@ -186,7 +191,7 @@ fun TabTuLuyen(uiState: CultivationUiState, viewModel: CultivationViewModel) {
         }
 
         item {
-            VitalitySection(uiState)
+            Box(Modifier.enterFromBottom(1)) { VitalitySection(uiState) }
         }
 
         item {
@@ -210,7 +215,10 @@ fun TabTuLuyen(uiState: CultivationUiState, viewModel: CultivationViewModel) {
         }
 
         item {
-            Row(Modifier.padding(16.dp).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+            Row(
+                Modifier.enterFromBottom(2).padding(16.dp).fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(16.dp)
+            ) {
                 TodayStepsCard(
                     uiState.steps, 
                     uiState.calories.toInt(), 
@@ -227,14 +235,25 @@ fun TabTuLuyen(uiState: CultivationUiState, viewModel: CultivationViewModel) {
         }
 
         item {
-            Row(Modifier.padding(horizontal = 16.dp).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+            Row(
+                Modifier.enterFromBottom(3).padding(horizontal = 16.dp).fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(16.dp)
+            ) {
                 HeartRateCard(uiState.heartRate, onClick = { viewModel.setShowHeartRateDetail(true) }, Modifier.weight(1f))
                 SPO2MiniCard(uiState.spo2, onClick = { viewModel.setShowSPO2Detail(true) }, Modifier.weight(1f))
             }
         }
 
-        item { BuffSection(uiState) }
-        item { TuLuyenButtonArea(onSyncClick = { viewModel.triggerSync() }) }
+        item { Box(Modifier.enterFromBottom(4)) { BuffSection(uiState) } }
+        item {
+            Box(Modifier.enterFromBottom(5)) {
+                TuLuyenButtonArea(
+                    onSyncClick = { viewModel.triggerSync() },
+                    onTamMaClick = { viewModel.setShowStressDetail(true) },
+                    isSyncing = uiState.isSyncing
+                )
+            }
+        }
         item { Spacer(Modifier.height(100.dp)) }
     }
 }
@@ -312,8 +331,21 @@ fun TabCanhGioi(uiState: CultivationUiState, viewModel: CultivationViewModel) {
 fun TabTuiDo(
     caughtPets: List<com.example.howapp.data.map.LinhThuEntity> = emptyList(),
     currency: com.example.howapp.data.map.PlayerCurrencyEntity? = null,
-    onToggleEquip: (Long, Boolean) -> Unit = { _, _ -> }
+    onToggleEquip: (Long, Boolean) -> Unit = { _, _ -> },
+    petSlots: Int = 1,
+    onSummonInAr: (String) -> Unit = {},
+    equipment: List<com.example.howapp.data.map.EquipmentEntity> = emptyList(),
+    pillStockOf: (com.example.howapp.data.map.PillDef) -> Int = { 0 },
+    pillEffects: com.example.howapp.data.map.PillEffectEntity = com.example.howapp.data.map.PillEffectEntity(),
+    onToggleGear: (Long) -> Unit = {},
+    onUpgradeGear: (Long) -> Unit = {},
+    onOpenShop: () -> Unit = {},
+    onOpenFurnace: () -> Unit = {},
+    onConsumePill: (com.example.howapp.data.map.PillDef) -> Unit = {}
 ) {
+    val equippedCount = caughtPets.count { it.equipped }
+    var section by remember { mutableStateOf(0) }
+
     Column(modifier = Modifier.fillMaxSize().background(BgDark)) {
         Row(
             Modifier.fillMaxWidth().padding(16.dp),
@@ -322,6 +354,61 @@ fun TabTuiDo(
             CurrencyBadge("💎", currency?.linhThach ?: 0, "Linh Thạch")
             CurrencyBadge("🔮", currency?.yeuDan ?: 0, "Yêu Đan")
             CurrencyBadge("📜", currency?.buaThuPhuc ?: 0, "Bùa Thu Phục")
+        }
+
+        // Ba khoang của túi đồ. Tách ra vì mỗi khoang có cách tương tác khác nhau hẳn —
+        // nhồi cả ba vào một danh sách thì không ai tìm được gì.
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            listOf("Linh Thú", "Trang Bị", "Đan Dược").forEachIndexed { index, label ->
+                val selected = section == index
+                Box(
+                    Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(if (selected) GoldTien.copy(0.18f) else Color.White.copy(0.04f))
+                        .border(
+                            1.dp,
+                            if (selected) GoldTien.copy(0.6f) else Color.White.copy(0.08f),
+                            RoundedCornerShape(10.dp)
+                        )
+                        .clickable { section = index }
+                        .padding(vertical = 8.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        label,
+                        color = if (selected) GoldTien else Color.Gray,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            }
+        }
+        Spacer(Modifier.height(8.dp))
+
+        when (section) {
+            1 -> {
+                EquipmentSection(
+                    owned = equipment,
+                    linhThach = currency?.linhThach ?: 0,
+                    onToggleEquip = onToggleGear,
+                    onUpgrade = onUpgradeGear,
+                    onOpenShop = onOpenShop
+                )
+                return@Column
+            }
+            2 -> {
+                PillSection(
+                    stockOf = pillStockOf,
+                    effects = pillEffects,
+                    onOpenFurnace = onOpenFurnace,
+                    onConsume = onConsumePill
+                )
+                return@Column
+            }
         }
 
         if (caughtPets.isEmpty()) {
@@ -333,11 +420,23 @@ fun TabTuiDo(
                 }
             }
         } else {
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text("LINH THÚ CÁC", color = GoldTien, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                Spacer(Modifier.weight(1f))
+                Text(
+                    "Ngự Thú: $equippedCount/$petSlots",
+                    color = if (equippedCount >= petSlots) RedBlood else Color.Gray,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold
+                )
+            }
             Text(
-                "LINH THÚ CÁC",
-                color = GoldTien,
-                fontSize = 12.sp,
-                fontWeight = FontWeight.Bold,
+                "Linh thú đã trang bị vừa cộng chỉ số, vừa đánh kèm trong chiến đấu.",
+                color = Color.Gray,
+                fontSize = 9.sp,
                 modifier = Modifier.padding(horizontal = 16.dp)
             )
             androidx.compose.foundation.lazy.LazyColumn(
@@ -355,7 +454,11 @@ fun TabTuiDo(
                             .padding(12.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Icon(Icons.Default.Pets, null, tint = GoldTien, modifier = Modifier.size(28.dp))
+                        com.example.howapp.ui.sprite.MonsterVisual(
+                            defId = pet.monsterDefId,
+                            emojiFallback = def?.emoji ?: "🐾",
+                            sizeDp = 34
+                        )
                         Spacer(Modifier.width(12.dp))
                         Column(Modifier.weight(1f)) {
                             Text(pet.nickname ?: def?.displayName ?: "Linh thú vô danh", color = Color.White, fontWeight = FontWeight.Bold)
@@ -364,6 +467,14 @@ fun TabTuiDo(
                                     (def?.statBonusType?.let { " · +${def.statBonusAmount.toInt()} $it" } ?: ""),
                                 color = Color.Gray,
                                 fontSize = 11.sp
+                            )
+                        }
+                        IconButton(onClick = { onSummonInAr(pet.monsterDefId) }) {
+                            Icon(
+                                Icons.Default.Visibility,
+                                "Triệu hồi trong AR",
+                                tint = CyanEnergy,
+                                modifier = Modifier.size(20.dp)
                             )
                         }
                         androidx.compose.material3.Switch(

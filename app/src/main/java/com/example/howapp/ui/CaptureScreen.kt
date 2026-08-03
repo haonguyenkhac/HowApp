@@ -46,7 +46,8 @@ fun CaptureDialog(
     distanceMeters: Float,
     buaThuPhucCount: Int,
     onAttempt: () -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    onArAttempt: (() -> Unit)? = null
 ) {
     val (elementLabel, elementColor) = elementLabelAndColor(spawn.monster.element)
     val withinRange = distanceMeters <= 50f
@@ -92,6 +93,22 @@ fun CaptureDialog(
                 ) {
                     Text("THU PHỤC (📜 1)", color = Color.Black, fontWeight = FontWeight.Bold)
                 }
+
+                if (onArAttempt != null) {
+                    Spacer(Modifier.height(8.dp))
+                    Button(
+                        onClick = onArAttempt,
+                        enabled = withinRange && hasTalisman,
+                        colors = ButtonDefaults.buttonColors(containerColor = GoldTien),
+                        modifier = Modifier.fillMaxWidth().height(56.dp)
+                    ) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Text("THU PHỤC TRONG AR", color = Color.Black, fontWeight = FontWeight.Bold)
+                            Text("Vẽ Phong Ấn Phù — tối đa +25% tỉ lệ", color = Color.Black.copy(0.6f), fontSize = 9.sp)
+                        }
+                    }
+                }
+
                 Spacer(Modifier.height(8.dp))
                 TextButton(onClick = onDismiss) { Text("RỜI ĐI", color = Color.Gray) }
             } else {
@@ -123,7 +140,12 @@ fun CaptureDialog(
 }
 
 @Composable
-fun ResourceRewardDialog(spawn: SpawnUiModel, onCollect: () -> Unit, onDismiss: () -> Unit) {
+fun ResourceRewardDialog(
+    spawn: SpawnUiModel,
+    onCollect: () -> Unit,
+    onDismiss: () -> Unit,
+    onArOpen: (() -> Unit)? = null
+) {
     val (elementLabel, elementColor) = elementLabelAndColor(spawn.monster.element)
     val (rewardIcon, rewardLabel) = when (spawn.monster.rewardCurrency) {
         com.example.howapp.data.map.CurrencyType.LINH_THACH -> "💎" to "Linh Thạch"
@@ -154,6 +176,21 @@ fun ResourceRewardDialog(spawn: SpawnUiModel, onCollect: () -> Unit, onDismiss: 
             ) {
                 Text("NHẬN LẤY", color = Color.Black, fontWeight = FontWeight.Bold)
             }
+
+            if (onArOpen != null) {
+                Spacer(Modifier.height(8.dp))
+                Button(
+                    onClick = onArOpen,
+                    colors = ButtonDefaults.buttonColors(containerColor = GoldTien),
+                    modifier = Modifier.fillMaxWidth().height(56.dp)
+                ) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text("KHAI MỞ TRONG AR", color = Color.Black, fontWeight = FontWeight.Bold)
+                        Text("Vẽ Khai Môn Phù để phá pháp trận", color = Color.Black.copy(0.6f), fontSize = 9.sp)
+                    }
+                }
+            }
+
             Spacer(Modifier.height(8.dp))
             TextButton(onClick = onDismiss) { Text("RỜI ĐI", color = Color.Gray) }
         }

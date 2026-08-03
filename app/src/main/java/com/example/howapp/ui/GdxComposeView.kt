@@ -34,6 +34,13 @@ fun GdxComposeView(
         return
     }
 
+    // Chỉ một surface libGDX được sống tại một thời điểm (xem LibGdxInitializer).
+    val claimed = remember { LibGdxInitializer.claimSurface() }
+    DisposableEffect(Unit) {
+        onDispose { if (claimed) LibGdxInitializer.releaseSurface() }
+    }
+    if (!claimed) return
+
     var activeBridge: AndroidFragmentApplication? = remember { null }
 
     AndroidView(

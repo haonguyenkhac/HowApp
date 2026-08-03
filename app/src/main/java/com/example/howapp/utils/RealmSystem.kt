@@ -44,4 +44,13 @@ object RealmSystem {
     fun isMajorBreakthrough(level: Int): Boolean {
         return level > 0 && level % 10 == 0
     }
+
+    private const val MAX_PET_SLOTS = 6
+
+    /**
+     * Số linh thú được phép trang bị cùng lúc: mỗi Đại Cảnh Giới mở thêm một slot.
+     * Đây là giới hạn cần thiết vì linh thú trang bị vừa cộng chỉ số vừa đánh kèm trong
+     * chiến đấu, không có trần thì trang bị hết bộ sưu tập sẽ phá vỡ cân bằng.
+     */
+    fun petSlotsForLevel(level: Int): Int = (1 + level / 10).coerceIn(1, MAX_PET_SLOTS)
 }

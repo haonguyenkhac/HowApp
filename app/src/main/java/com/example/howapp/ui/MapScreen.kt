@@ -2,6 +2,7 @@ package com.example.howapp.ui
 
 import android.content.Context
 import android.location.Location
+import android.view.MotionEvent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -11,20 +12,28 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Explore
 import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.Landscape
+import androidx.compose.material.icons.filled.Layers
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.Map
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.MyLocation
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Sensors
+import androidx.compose.material.icons.filled.ViewInAr
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -33,11 +42,13 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -61,8 +72,15 @@ import org.osmdroid.views.CustomZoomButtonsController
 import org.osmdroid.views.MapView
 import org.osmdroid.views.overlay.Marker
 import kotlinx.coroutines.delay
+import kotlin.math.abs
 
 private const val RADAR_RANGE_METERS = 300.0
+
+/** Hệ số nội suy mỗi frame (~60fps): vị trí hiển thị đuổi theo fix GPS trong khoảng 200ms. */
+private const val POSITION_LERP_ALPHA = 0.12
+/** Lệch quá ~200m thì gán thẳng thay vì trượt — tìm địa danh, Thần Hành, hoặc fix đầu tiên. */
+private const val POSITION_SNAP_DEG = 0.002
+private const val POSITION_EPSILON_DEG = 1e-7
 
 private fun distanceMetersTo(from: GeoPoint?, spawn: SpawnUiModel): Float {
     if (from == null) return Float.MAX_VALUE
@@ -71,11 +89,49 @@ private fun distanceMetersTo(from: GeoPoint?, spawn: SpawnUiModel): Float {
     return results[0]
 }
 
+/**
+ * Giữ vị trí *hiển thị* tách khỏi vị trí GPS thật. GPS về mỗi giây, nhưng marker phải
+ * trượt liên tục 60fps mới có cảm giác real-time như Google Maps / Pokémon GO.
+ *
+ * Cố ý không phải Compose state: nó bị mutate 60 lần/giây, nếu là state thì mỗi frame
+ * sẽ kéo theo một lần recomposition toàn màn hình bản đồ.
+ */
+private class SmoothPositionTracker {
+    var displayed: GeoPoint? = null
+        private set
+
+    /** Tiến một frame về phía [target]; trả về true nếu vị trí hiển thị đã đổi. */
+    fun step(target: GeoPoint?): Boolean {
+        if (target == null) return false
+        val current = displayed
+        if (current == null) {
+            displayed = target
+            return true
+        }
+
+        val dLat = target.latitude - current.latitude
+        val dLng = target.longitude - current.longitude
+
+        if (abs(dLat) > POSITION_SNAP_DEG || abs(dLng) > POSITION_SNAP_DEG) {
+            displayed = target
+            return true
+        }
+        if (abs(dLat) < POSITION_EPSILON_DEG && abs(dLng) < POSITION_EPSILON_DEG) return false
+
+        displayed = GeoPoint(
+            current.latitude + dLat * POSITION_LERP_ALPHA,
+            current.longitude + dLng * POSITION_LERP_ALPHA
+        )
+        return true
+    }
+}
+
 @Composable
 fun MapScreen(mapViewModel: MapViewModel, stats: PlayerBattleStats) {
     val mapUiState by mapViewModel.uiState.collectAsState()
     var searchQuery by remember { mutableStateOf("") }
     var showCheckDialog by remember { mutableStateOf(false) }
+    var showMap3dLockedNotice by remember { mutableStateOf(false) }
 
     // Chỉ những thực thể trong bán kính radar quanh Đạo Hữu mới được hiển thị/tương tác.
     val spawnsInRadar = remember(mapUiState.nearbySpawns, mapUiState.currentLocation) {
@@ -85,17 +141,121 @@ fun MapScreen(mapViewModel: MapViewModel, stats: PlayerBattleStats) {
 
     val pulseOverlay = remember { RadarPulseOverlay(RADAR_RANGE_METERS) }
     var mapViewRef by remember { mutableStateOf<MapView?>(null) }
+    val tracker = remember { SmoothPositionTracker() }
+    val playerMarkerRef = remember { mutableStateOf<Marker?>(null) }
+    val spawnMarkers = remember { mutableListOf<Marker>() }
+    var mapSkin by remember { mutableStateOf(MapSkin.LINH_GIOI) }
 
-    // Animation radar tỏa ra liên tục từ vị trí của Đạo Hữu ngay trên bản đồ.
+    // La bàn: dùng lại đúng bộ cảm biến hướng của Cảnh Giới AR để quay bản đồ theo hướng
+    // Đạo Hữu đang nhìn, giống Pokémon GO. Đã lọc nhiễu sẵn trong ArOrientationTracker.
+    val orientation = rememberArOrientation()
+
+    // Bản đồ mở → định vị chính xác cao 1Hz; rời bản đồ → về chế độ tiết kiệm pin.
+    DisposableEffect(Unit) {
+        mapViewModel.setMapScreenActive(true)
+        onDispose { mapViewModel.setMapScreenActive(false) }
+    }
+
+    // Vòng lặp frame đọc giá trị mới nhất mà không cần khởi động lại effect.
+    val targetLocation by rememberUpdatedState(mapUiState.currentLocation)
+    val accuracyMeters by rememberUpdatedState(mapUiState.locationAccuracyMeters)
+    val followMode by rememberUpdatedState(mapUiState.followMode)
+
+    val heading by rememberUpdatedState(orientation.azimuthDeg)
+    val hasHeading by rememberUpdatedState(orientation.hasReading)
+
+    // Nội suy vị trí + xung radar ở ~60fps, không đi qua recomposition.
     LaunchedEffect(Unit) {
         while (true) {
+            tracker.step(targetLocation)
             pulseOverlay.phase = (pulseOverlay.phase + 0.012f) % 1f
-            mapViewRef?.invalidate()
+            pulseOverlay.center = tracker.displayed
+            pulseOverlay.accuracyMeters = accuracyMeters
+
+            tracker.displayed?.let { shown ->
+                playerMarkerRef.value?.position = shown
+                if (followMode) mapViewRef?.controller?.setCenter(shown)
+            }
+
+            // Bản đồ quay theo hướng đang nhìn chỉ khi đang bám theo Đạo Hữu. Lúc người chơi
+            // tự kéo bản đồ đi xem chỗ khác thì giữ hướng Bắc, nếu không sẽ chóng mặt.
+            mapViewRef?.let { map ->
+                if (followMode && hasHeading) {
+                    map.mapOrientation = -heading
+                    // Marker quay ngược lại để nêm chỉ hướng luôn trỏ đúng phía đang nhìn.
+                    playerMarkerRef.value?.rotation = heading
+                } else if (map.mapOrientation != 0f) {
+                    map.mapOrientation = 0f
+                    playerMarkerRef.value?.rotation = 0f
+                }
+                map.invalidate()
+            }
             delay(16)
         }
     }
 
+    // Camera nhảy tới địa danh vừa tìm — chạy đúng một lần mỗi lần đổi mục tiêu.
+    LaunchedEffect(mapUiState.mapCameraTarget) {
+        mapUiState.mapCameraTarget?.let { mapViewRef?.controller?.animateTo(it) }
+    }
+
+    // Marker yêu thú + linh địa chỉ dựng lại khi tập hợp đổi, không phải mỗi lần state đổi.
+    val spawnSetKey = remember(spawnsInRadar, mapUiState.nearbyLinhDia) {
+        spawnsInRadar.joinToString(",") { it.spawnId } + "|" +
+            mapUiState.nearbyLinhDia.joinToString(",") { it.osmId }
+    }
+    LaunchedEffect(spawnSetKey, mapViewRef) {
+        val mapView = mapViewRef ?: return@LaunchedEffect
+        spawnMarkers.forEach { mapView.overlays.remove(it) }
+        spawnMarkers.clear()
+
+        // Linh địa vẽ trước để nằm dưới tao ngộ — chúng là nền của thế giới, không phải mục tiêu.
+        mapUiState.nearbyLinhDia.forEach { poi ->
+            val type = poi.type ?: return@forEach
+            val marker = Marker(mapView).apply {
+                position = GeoPoint(poi.lat, poi.lng)
+                title = type.displayName
+                snippet = poi.realName ?: type.loreText
+                setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_BOTTOM)
+                icon = linhDiaMarkerIcon(mapView.context, type.emoji, elementLabelAndColor(type.qi).second.toArgb())
+            }
+            spawnMarkers.add(marker)
+            mapView.overlays.add(marker)
+        }
+
+        spawnsInRadar.forEach { spawn ->
+            val marker = Marker(mapView).apply {
+                position = GeoPoint(spawn.lat, spawn.lng)
+                title = spawn.monster.displayName
+                snippet = "${spawn.monster.type} · ${spawn.monster.rarity}"
+                // Neo ở đáy ảnh: đó là chỗ có bóng đổ, nên bóng nằm đúng toạ độ thật.
+                setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_BOTTOM)
+                icon = emojiMarkerIcon(mapView.context, spawn.monster.emoji, rarityColorArgb(spawn.monster.rarity))
+                setOnMarkerClickListener { _, _ ->
+                    mapViewModel.onEntityTapped(spawn.spawnId, stats)
+                    true
+                }
+            }
+            spawnMarkers.add(marker)
+            mapView.overlays.add(marker)
+        }
+        mapView.invalidate()
+    }
+
     Box(Modifier.fillMaxSize()) {
+
+        // --- Tầng thế giới: 3D tự dựng, hoặc tile 2D. Mọi HUD/dialog phía dưới dùng chung. ---
+        if (mapUiState.map3dEnabled) {
+            Map3DLayer(
+                playerLocation = mapUiState.currentLocation,
+                heading = orientation.azimuthDeg,
+                spawns = spawnsInRadar,
+                worldMapData = mapUiState.worldMapData,
+                isLoadingGeometry = mapUiState.isLoadingWorldGeometry,
+                onSpawnTapped = { mapViewModel.onEntityTapped(it, stats) },
+                modifier = Modifier.fillMaxSize()
+            )
+        } else {
         AndroidView(
             modifier = Modifier.fillMaxSize(),
             factory = { ctx ->
@@ -103,62 +263,89 @@ fun MapScreen(mapViewModel: MapViewModel, stats: PlayerBattleStats) {
                     setTileSource(TileSourceFactory.MAPNIK)
                     setMultiTouchControls(true)
                     zoomController.setVisibility(CustomZoomButtonsController.Visibility.NEVER)
-                    controller.setZoom(17.0)
+                    controller.setZoom(18.0)
                     overlays.add(pulseOverlay)
+
+                    // Marker của Đạo Hữu tồn tại suốt vòng đời bản đồ; mỗi frame chỉ đổi toạ độ.
+                    val playerMarker = Marker(this).apply {
+                        title = "Vị trí của Đạo Hữu"
+                        setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER)
+                        icon = playerMarkerIcon(context, CyanEnergy.toArgb())
+                    }
+                    overlays.add(playerMarker)
+                    playerMarkerRef.value = playerMarker
+
+                    applyMapSkin(this, MapSkin.LINH_GIOI)
+
+                    // Người chơi tự kéo bản đồ thì thôi bám theo, tránh giật về mỗi giây.
+                    setOnTouchListener { _, event ->
+                        if (event.action == MotionEvent.ACTION_MOVE) mapViewModel.onUserPannedMap()
+                        false
+                    }
                     mapViewRef = this
                 }
             },
-            update = { mapView ->
-                mapView.overlays.clear()
-                mapView.overlays.add(pulseOverlay)
-                pulseOverlay.center = mapUiState.currentLocation
-
-                val cameraTarget = mapUiState.mapCameraTarget ?: mapUiState.currentLocation
-                cameraTarget?.let { mapView.controller.setCenter(it) }
-
-                mapUiState.currentLocation?.let { loc ->
-                    mapView.overlays.add(
-                        Marker(mapView).apply {
-                            position = loc
-                            title = "Vị trí của Đạo Hữu"
-                            setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER)
-                            icon = emojiMarkerIcon(mapView.context, "🧘", CyanEnergy.toArgb())
-                        }
-                    )
-                }
-
-                spawnsInRadar.forEach { spawn ->
-                    mapView.overlays.add(
-                        Marker(mapView).apply {
-                            position = GeoPoint(spawn.lat, spawn.lng)
-                            title = spawn.monster.displayName
-                            snippet = "${spawn.monster.type} · ${spawn.monster.rarity}"
-                            setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER)
-                            icon = emojiMarkerIcon(mapView.context, spawn.monster.emoji, rarityColorArgb(spawn.monster.rarity))
-                            setOnMarkerClickListener { _, _ ->
-                                mapViewModel.onEntityTapped(spawn.spawnId, stats)
-                                true
-                            }
-                        }
-                    )
-                }
-
-                mapView.invalidate()
-            },
-            onRelease = {
+            update = { /* Mọi cập nhật động do các effect ở trên xử lý trực tiếp trên overlay. */ },
+            onRelease = { mapView ->
+                spawnMarkers.clear()
+                playerMarkerRef.value = null
                 mapViewRef = null
-                it.onDetach()
+                mapView.setOnTouchListener(null)
+                mapView.onDetach()
             }
         )
 
-        // --- Nhãn tên Linh Địa ---
-        mapUiState.currentRegionName?.let { name ->
-            Box(
+        }
+
+        // --- Lớp khí quyển: sương linh khí + vignette, vẽ đè lên bản đồ nhưng dưới mọi nút.
+        // Không nhận sự kiện chạm nên không ảnh hưởng việc bấm vào marker. ---
+        if (mapSkin == MapSkin.LINH_GIOI && !mapUiState.map3dEnabled) {
+            MapAtmosphereOverlay(Modifier.fillMaxSize())
+        }
+
+        LaunchedEffect(mapSkin) {
+            mapViewRef?.let { applyMapSkin(it, mapSkin) }
+        }
+
+        // --- Nhãn địa danh: ưu tiên linh địa thật, chỉ lùi về tên sinh theo toạ độ khi không có ---
+        val standing = mapUiState.standingInLinhDia
+        val standingType = standing?.type
+        if (standingType != null) {
+            val accent = elementLabelAndColor(standingType.qi).second
+            Column(
                 Modifier.align(Alignment.TopCenter).padding(top = 12.dp)
-                    .background(Color.Black.copy(0.5f), RoundedCornerShape(20.dp))
-                    .padding(horizontal = 16.dp, vertical = 6.dp)
+                    .background(Color.Black.copy(0.62f), RoundedCornerShape(16.dp))
+                    .padding(horizontal = 16.dp, vertical = 8.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                Text("Đang ở: $name", color = GoldTien, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                Text(
+                    "${standingType.emoji} ${standingType.displayName}",
+                    color = accent, fontSize = 14.sp, fontWeight = FontWeight.Black
+                )
+                standing.realName?.let {
+                    Text(it, color = Color.White.copy(0.8f), fontSize = 10.sp)
+                }
+                Text(
+                    "Tu luyện tại đây ×${"%.2f".format(standingType.cultivationBonus)}" +
+                        " · Cơ duyên ×${"%.2f".format(standingType.rarityBonus)}",
+                    color = GoldTien, fontSize = 10.sp, fontWeight = FontWeight.Bold
+                )
+            }
+        } else {
+            mapUiState.currentRegionName?.let { name ->
+                Box(
+                    Modifier.align(Alignment.TopCenter).padding(top = 12.dp)
+                        .background(Color.Black.copy(0.5f), RoundedCornerShape(20.dp))
+                        .padding(horizontal = 16.dp, vertical = 6.dp)
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("Đang ở: $name", color = GoldTien, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                        if (mapUiState.isDiscoveringLinhDia) {
+                            Spacer(Modifier.width(6.dp))
+                            Text("· đang dò linh địa", color = CyanEnergy, fontSize = 9.sp)
+                        }
+                    }
+                }
             }
         }
 
@@ -189,7 +376,51 @@ fun MapScreen(mapViewModel: MapViewModel, stats: PlayerBattleStats) {
             Spacer(Modifier.width(8.dp))
             MapToolButton(Icons.Default.Info) { showCheckDialog = true }
             Spacer(Modifier.width(8.dp))
-            MapToolButton(Icons.Default.MyLocation) { mapViewModel.recenterToMe() }
+            // Bản đồ 3D đang bị khoá bằng cờ tính năng (xem MapFeatureFlags). Vẫn hiện nút ở
+            // trạng thái khoá để phân biệt "tạm chưa dùng được" với "đã bị bỏ".
+            if (com.example.howapp.data.map.MapFeatureFlags.WORLD_GEOMETRY_3D_ENABLED) {
+                MapToolButton(
+                    icon = if (mapUiState.map3dEnabled) Icons.Default.Landscape else Icons.Default.Layers,
+                    tint = if (mapUiState.map3dEnabled) GoldTien else Color.Gray
+                ) {
+                    mapViewModel.setMap3dEnabled(!mapUiState.map3dEnabled)
+                }
+            } else {
+                MapToolButton(icon = Icons.Default.Lock, tint = Color.Gray) {
+                    showMap3dLockedNotice = true
+                }
+            }
+            Spacer(Modifier.width(8.dp))
+            if (!mapUiState.map3dEnabled) {
+                MapToolButton(
+                    icon = if (mapSkin == MapSkin.LINH_GIOI) Icons.Default.AutoAwesome else Icons.Default.Map,
+                    tint = if (mapSkin == MapSkin.LINH_GIOI) GoldTien else Color.Gray
+                ) {
+                    mapSkin = if (mapSkin == MapSkin.LINH_GIOI) MapSkin.PHAM_GIOI else MapSkin.LINH_GIOI
+                }
+                Spacer(Modifier.width(8.dp))
+            }
+            MapToolButton(
+                icon = Icons.Default.MyLocation,
+                tint = if (mapUiState.followMode) CyanEnergy else Color.Gray
+            ) { mapViewModel.recenterToMe() }
+        }
+
+        // --- Chỉ báo độ chính xác định vị ---
+        Box(
+            Modifier.align(Alignment.TopEnd).padding(top = 118.dp, end = 12.dp)
+                .background(Color.Black.copy(0.5f), RoundedCornerShape(12.dp))
+                .padding(horizontal = 10.dp, vertical = 4.dp)
+        ) {
+            val accuracy = mapUiState.locationAccuracyMeters
+            val (label, color) = when {
+                mapUiState.simulationMode -> "Thần Hành" to GoldTien
+                accuracy == null -> "Đang định vị..." to Color.Gray
+                accuracy <= 15f -> "GPS ±${accuracy.toInt()}m" to CyanEnergy
+                accuracy <= 50f -> "GPS ±${accuracy.toInt()}m" to GoldTien
+                else -> "GPS yếu ±${accuracy.toInt()}m" to Color(0xFFFF6B6B)
+            }
+            Text(label, color = color, fontSize = 10.sp, fontWeight = FontWeight.Bold)
         }
 
         // --- Cụm Thần Hành / D-Pad ---
@@ -210,6 +441,49 @@ fun MapScreen(mapViewModel: MapViewModel, stats: PlayerBattleStats) {
             )
         }
 
+        // --- Cụm chế độ tương tác ---
+        Column(
+            Modifier.align(Alignment.BottomEnd).padding(16.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            MapToolButton(
+                icon = Icons.Default.Sensors,
+                tint = if (mapUiState.autoInteractEnabled) CyanEnergy else Color.Gray,
+                onClick = { mapViewModel.setAutoInteractEnabled(!mapUiState.autoInteractEnabled) }
+            )
+            Text(
+                if (mapUiState.autoInteractEnabled) "Tự Cảm Ứng: BẬT" else "Tự Cảm Ứng: TẮT",
+                color = if (mapUiState.autoInteractEnabled) CyanEnergy else Color.Gray,
+                fontSize = 9.sp
+            )
+            Spacer(Modifier.height(10.dp))
+            MapToolButton(
+                icon = Icons.Default.ViewInAr,
+                tint = if (mapUiState.arCombatEnabled) GoldTien else Color.Gray,
+                onClick = { mapViewModel.setArCombatEnabled(!mapUiState.arCombatEnabled) }
+            )
+            Text(
+                if (mapUiState.arCombatEnabled) "Đấu AR: BẬT" else "Đấu AR: TẮT",
+                color = if (mapUiState.arCombatEnabled) GoldTien else Color.Gray,
+                fontSize = 9.sp
+            )
+        }
+
+        // --- Thông báo vừa tự động cảm ứng được thực thể ---
+        mapUiState.autoInteractNotice?.let { notice ->
+            LaunchedEffect(notice) {
+                delay(2600)
+                mapViewModel.dismissAutoInteractNotice()
+            }
+            Box(
+                Modifier.align(Alignment.Center).offset(y = (-140).dp)
+                    .background(CyanEnergy.copy(0.2f), RoundedCornerShape(14.dp))
+                    .padding(horizontal = 16.dp, vertical = 8.dp)
+            ) {
+                Text(notice, color = CyanEnergy, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+            }
+        }
+
         // --- Dialogs / overlay theo trạng thái ---
         if (showCheckDialog) {
             val loc = mapUiState.currentLocation
@@ -219,13 +493,69 @@ fun MapScreen(mapViewModel: MapViewModel, stats: PlayerBattleStats) {
                 title = { Text(mapUiState.currentRegionName ?: "Chưa xác định vị trí") },
                 text = {
                     Column {
-                        Text("Tọa độ: ${loc?.latitude?.let { "%.4f".format(it) } ?: "--"}, ${loc?.longitude?.let { "%.4f".format(it) } ?: "--"}")
+                        Text("Tọa độ: ${loc?.latitude?.let { "%.5f".format(it) } ?: "--"}, ${loc?.longitude?.let { "%.5f".format(it) } ?: "--"}")
+                        Text(
+                            "Sai số: " + (mapUiState.locationAccuracyMeters?.let { "±${it.toInt()}m" } ?: "chưa rõ") +
+                                " · Tốc độ: ${"%.1f".format(mapUiState.speedMetersPerSecond * 3.6f)} km/h"
+                        )
+                        Text(
+                            "Chế độ: " + if (mapUiState.simulationMode) "Thần Hành (giả lập)" else "Định vị chính xác cao (1s)",
+                            fontSize = 11.sp
+                        )
                         Spacer(Modifier.height(8.dp))
                         Text("Yêu Thú: ${spawnsInRadar.count { it.monster.type == EncounterType.YEU_THU }}")
                         Text("Linh Thú: ${spawnsInRadar.count { it.monster.type == EncounterType.LINH_THU }}")
                         Text("Kỳ Ngộ/Bí Cảnh: ${spawnsInRadar.count { it.monster.type == EncounterType.KY_NGO || it.monster.type == EncounterType.BI_CANH }}")
+                        Spacer(Modifier.height(8.dp))
+                        Text("Linh địa quanh đây: ${mapUiState.nearbyLinhDia.size}", fontSize = 11.sp)
+                        Text(
+                            "Máy chủ bản đồ: ${com.example.howapp.data.map.OverpassClient.lastDiagnostic}",
+                            fontSize = 9.sp,
+                            color = Color.Gray
+                        )
                     }
                 }
+            )
+        }
+
+        if (showMap3dLockedNotice) {
+            AlertDialog(
+                onDismissRequest = { showMap3dLockedNotice = false },
+                confirmButton = {
+                    TextButton(onClick = { showMap3dLockedNotice = false }) {
+                        Text("ĐÃ HIỂU", color = GoldTien)
+                    }
+                },
+                title = { Text("Địa Hình 3D Tạm Khoá") },
+                text = {
+                    Text(
+                        "Bản đồ 3D đã dựng xong nhưng nguồn dữ liệu địa hình (Overpass API công " +
+                            "cộng) chưa đủ tin cậy — dịch vụ tình nguyện, giới hạn tần suất theo IP. " +
+                            "Sẽ mở lại khi có nguồn địa hình riêng.\n\n" +
+                            "Bản đồ 2D và toàn bộ tính năng khác không bị ảnh hưởng."
+                    )
+                }
+            )
+        }
+
+        mapUiState.worldGeometryError?.let { error ->
+            AlertDialog(
+                onDismissRequest = { mapViewModel.dismissWorldGeometryError() },
+                confirmButton = {
+                    TextButton(onClick = { mapViewModel.retryWorldGeometry() }) {
+                        Text("THỬ LẠI", color = GoldTien)
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = {
+                        mapViewModel.dismissWorldGeometryError()
+                        mapViewModel.setMap3dEnabled(false)
+                    }) {
+                        Text("VỀ BẢN ĐỒ 2D", color = Color.Gray)
+                    }
+                },
+                title = { Text("Khai Mở Địa Hình Thất Bại") },
+                text = { Text(error) }
             )
         }
 
@@ -246,7 +576,8 @@ fun MapScreen(mapViewModel: MapViewModel, stats: PlayerBattleStats) {
                     distanceMeters = distanceMetersTo(mapUiState.currentLocation, spawn),
                     buaThuPhucCount = mapUiState.currency?.buaThuPhuc ?: 0,
                     onAttempt = { mapViewModel.resolveCapture(spawn.spawnId, stats.per, stats.luk) },
-                    onDismiss = { mapViewModel.dismissCaptureDialog() }
+                    onDismiss = { mapViewModel.dismissCaptureDialog() },
+                    onArAttempt = { mapViewModel.startArCapture(spawn.spawnId, stats.per, stats.luk) }
                 )
             }
         }
@@ -257,19 +588,31 @@ fun MapScreen(mapViewModel: MapViewModel, stats: PlayerBattleStats) {
                 ResourceRewardDialog(
                     spawn = spawn,
                     onCollect = { mapViewModel.collectResourceReward(spawnId) },
-                    onDismiss = { mapViewModel.dismissResourceReward() }
+                    onDismiss = { mapViewModel.dismissResourceReward() },
+                    onArOpen = { mapViewModel.startArRealmOpening(spawnId) }
                 )
             }
         }
 
         mapUiState.battleState?.let { battle ->
-            BattleScreen(
-                battle = battle,
-                stats = stats,
-                onUseSkill = { mapViewModel.useSkill(it, stats) },
-                onFlee = { mapViewModel.fleeBattle() },
-                onDismiss = { mapViewModel.dismissBattleResult() }
-            )
+            if (battle.arMode) {
+                ArBattleScreen(
+                    battle = battle,
+                    stats = stats,
+                    onUseSkill = { mapViewModel.useSkill(it, stats) },
+                    onMonsterStrike = { dodged -> mapViewModel.arMonsterStrike(stats, dodged) },
+                    onFlee = { mapViewModel.fleeBattle() },
+                    onDismiss = { mapViewModel.dismissBattleResult() }
+                )
+            } else {
+                BattleScreen(
+                    battle = battle,
+                    stats = stats,
+                    onUseSkill = { mapViewModel.useSkill(it, stats) },
+                    onFlee = { mapViewModel.fleeBattle() },
+                    onDismiss = { mapViewModel.dismissBattleResult() }
+                )
+            }
         }
     }
 }

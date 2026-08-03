@@ -21,8 +21,15 @@ class RadarPulseOverlay(private val maxRadiusMeters: Double) : Overlay() {
     var center: GeoPoint? = null
     var phase: Float = 0f
 
+    /** Sai số định vị hệ thống báo về; vẽ thành vùng mờ quanh Đạo Hữu như Google Maps. */
+    var accuracyMeters: Float? = null
+
     private val ringPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
+    }
+    private val accuracyFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.FILL
+        color = 0x22_00_FF_FF
     }
     private val screenPoint = Point()
 
@@ -34,6 +41,14 @@ class RadarPulseOverlay(private val maxRadiusMeters: Double) : Overlay() {
         val pxPerMeter = mapView.projection.metersToEquatorPixels(1f)
         val maxRadiusPx = (maxRadiusMeters * pxPerMeter).toFloat()
         if (maxRadiusPx <= 0f) return
+
+        // Vùng sai số định vị — vẽ trước để nằm dưới các vòng radar.
+        accuracyMeters?.let { accuracy ->
+            val accuracyPx = (accuracy * pxPerMeter)
+            if (accuracyPx > 1f) {
+                canvas.drawCircle(screenPoint.x.toFloat(), screenPoint.y.toFloat(), accuracyPx, accuracyFillPaint)
+            }
+        }
 
         // Static boundary ring — the edge of the player's "radar" detection range.
         ringPaint.color = 0x30_00_FF_FF
