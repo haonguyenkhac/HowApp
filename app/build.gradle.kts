@@ -84,6 +84,10 @@ dependencies {
     ksp(libs.androidx.room.compiler)
     implementation(libs.osmdroid.android)
     implementation(libs.google.play.services.location)
+    implementation(libs.androidx.camera.core)
+    implementation(libs.androidx.camera.camera2)
+    implementation(libs.androidx.camera.lifecycle)
+    implementation(libs.androidx.camera.view)
 
     // LibGDX Core & Android Backend (Direct strings for stability)
     val gdxVersion = "1.13.1"

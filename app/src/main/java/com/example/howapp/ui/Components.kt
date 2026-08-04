@@ -3,6 +3,8 @@ package com.example.howapp.ui
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.*
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -12,6 +14,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.*
@@ -19,6 +22,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -27,6 +31,8 @@ import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.example.howapp.data.CultivationPath
 import com.example.howapp.data.QiType
+import com.example.howapp.data.WeatherInfo
+import com.example.howapp.data.WeatherType
 import com.example.howapp.gdx.CultivationGdxRenderer
 import com.example.howapp.ui.theme.*
 import com.example.howapp.utils.RealmSystem
@@ -66,35 +72,113 @@ fun LinhCanGdxVisualization(
     }
 }
 
+private data class WeatherVisual(val icon: ImageVector, val color: Color)
+
+private fun weatherVisual(type: WeatherType?): WeatherVisual = when (type) {
+    null -> WeatherVisual(Icons.Default.Cloud, Color.Gray)
+    WeatherType.CLEAR -> WeatherVisual(Icons.Default.WbSunny, FireQiColor)
+    WeatherType.PARTLY_CLOUDY -> WeatherVisual(Icons.Default.WbCloudy, WoodQiColor)
+    WeatherType.OVERCAST -> WeatherVisual(Icons.Default.Cloud, EarthQiColor)
+    WeatherType.FOG -> WeatherVisual(Icons.Default.BlurOn, Color.LightGray)
+    WeatherType.DRIZZLE -> WeatherVisual(Icons.Default.Grain, WaterQiColor)
+    WeatherType.RAIN -> WeatherVisual(Icons.Default.Umbrella, WaterQiColor)
+    WeatherType.RAIN_SHOWER -> WeatherVisual(Icons.Default.Opacity, WaterQiColor)
+    WeatherType.FREEZING_RAIN -> WeatherVisual(Icons.Default.AcUnit, WaterQiColor)
+    WeatherType.SNOW -> WeatherVisual(Icons.Default.AcUnit, MetalQiColor)
+    WeatherType.THUNDERSTORM -> WeatherVisual(Icons.Default.FlashOn, ChaosColor)
+    WeatherType.HAILSTORM -> WeatherVisual(Icons.Default.FlashOn, DemonicColor)
+    WeatherType.WINDY -> WeatherVisual(Icons.Default.Air, WoodQiColor)
+}
+
 @Composable
-fun HeavenlyEyeSection(weather: com.example.howapp.data.WeatherInfo?) {
-    Row(
+fun HeavenlyEyeSection(weather: WeatherInfo?) {
+    val visual = weatherVisual(weather?.type)
+
+    val infiniteTransition = rememberInfiniteTransition(label = "WeatherGlow")
+    val glowAlpha by infiniteTransition.animateFloat(
+        initialValue = 0.12f, targetValue = 0.32f,
+        animationSpec = infiniteRepeatable(tween(2200, easing = FastOutSlowInEasing), RepeatMode.Reverse),
+        label = "glowAlpha"
+    )
+
+    Column(
         Modifier
             .fillMaxWidth()
             .padding(horizontal = 16.dp, vertical = 8.dp)
-            .clip(RoundedCornerShape(12.dp))
-            .background(Color.White.copy(alpha = 0.03f))
-            .padding(12.dp),
-        verticalAlignment = Alignment.CenterVertically
+            .clip(RoundedCornerShape(16.dp))
+            .background(Brush.horizontalGradient(listOf(visual.color.copy(alpha = glowAlpha * 0.5f), Color.White.copy(alpha = 0.03f))))
+            .border(1.dp, visual.color.copy(alpha = 0.25f), RoundedCornerShape(16.dp))
+            .padding(14.dp)
     ) {
-        val (icon, desc, qiDesc, color) = when {
-            weather == null -> Quad(Icons.Default.Cloud, "Cảm ứng thiên địa...", "Linh khí hỗn loạn", Color.Gray)
-            weather.isRaining -> Quad(Icons.Default.Umbrella, "Trời đang mưa lạnh", "Thủy khí nồng đậm", WaterQiColor)
-            weather.isSunny -> Quad(Icons.Default.WbSunny, "Trời nắng gắt", "Hỏa khí bộc phát", FireQiColor)
-            weather.temp < 20 -> Quad(Icons.Default.AcUnit, "Khí lạnh tràn về", "Kim khí sắc bén", MetalQiColor)
-            else -> Quad(Icons.Default.Cloud, "Tiết trời ôn hòa", "Thổ khí bao la", EarthQiColor)
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(
+                Modifier
+                    .size(44.dp)
+                    .background(visual.color.copy(alpha = glowAlpha), CircleShape),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(visual.icon, null, tint = visual.color, modifier = Modifier.size(24.dp))
+            }
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        weather?.type?.label ?: "Cảm ứng thiên địa...",
+                        color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold
+                    )
+                    if (weather != null) {
+                        Spacer(Modifier.width(6.dp))
+                        Text("${weather.temp.toInt()}°C", color = Color.Gray, fontSize = 11.sp)
+                    }
+                }
+                Text(
+                    weather?.type?.flavorText ?: "Linh khí hỗn loạn, chưa thể cảm ứng.",
+                    color = visual.color, fontSize = 11.sp, maxLines = 2
+                )
+            }
         }
-        
-        Icon(icon, null, tint = color, modifier = Modifier.size(24.dp))
-        Spacer(Modifier.width(12.dp))
-        Column {
-            Text(desc, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold)
-            Text(qiDesc, color = color, fontSize = 11.sp)
+
+        if (weather != null) {
+            Spacer(Modifier.height(10.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                val mult = weather.type.expMultiplier
+                val multColor = when {
+                    mult > 1.0f -> GreenLife
+                    mult < 1.0f -> RedBlood.copy(alpha = 0.85f)
+                    else -> Color.Gray
+                }
+                Icon(Icons.Default.AutoAwesome, null, tint = multColor, modifier = Modifier.size(12.dp))
+                Spacer(Modifier.width(4.dp))
+                Text(
+                    "Tu Luyện x${String.format(Locale.US, "%.2f", mult)}",
+                    color = multColor, fontSize = 10.sp, fontWeight = FontWeight.Bold
+                )
+
+                weather.type.bonusStat?.let { key ->
+                    Spacer(Modifier.width(10.dp))
+                    Text("+${key.name}", color = GoldTien, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                }
+                weather.type.penaltyStat?.let { key ->
+                    Spacer(Modifier.width(6.dp))
+                    Text("-${key.name}", color = RedBlood.copy(alpha = 0.85f), fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                }
+
+                if (weather.precipitationChance > 0) {
+                    Spacer(Modifier.width(10.dp))
+                    Icon(Icons.Default.Opacity, null, tint = WaterQiColor, modifier = Modifier.size(12.dp))
+                    Spacer(Modifier.width(3.dp))
+                    Text("${weather.precipitationChance}%", color = WaterQiColor, fontSize = 10.sp)
+                }
+                if (weather.windSpeedKmh >= 20) {
+                    Spacer(Modifier.width(10.dp))
+                    Icon(Icons.Default.Air, null, tint = WoodQiColor, modifier = Modifier.size(12.dp))
+                    Spacer(Modifier.width(3.dp))
+                    Text("${weather.windSpeedKmh.toInt()}km/h", color = WoodQiColor, fontSize = 10.sp)
+                }
+            }
         }
     }
 }
-
-private data class Quad<A, B, C, D>(val a: A, val b: B, val c: C, val d: D)
 
 @Composable
 fun HeaderUserSection(name: String, level: Int, avatarUri: String, onHistoryClick: () -> Unit, onSyncSettingsClick: () -> Unit) {
@@ -179,81 +263,92 @@ fun LinhCanVisualization(
         label = "animatedProgress"
     )
 
-    Box(
+    // Chia hai vùng dứt khoát bằng Column: hình ở trên, chữ ở dưới.
+    //
+    // Bản trước xếp mọi thứ trong một Box rồi neo chữ vào BottomCenter, mà lại khai báo cứng
+    // height(390.dp) trong khi chỗ gọi chỉ cấp 320.dp — thừa 70dp nên khối chữ bị đẩy đè lên
+    // giữa mặt nhân vật. Column thì không thể chồng lấn, dù khung cao bao nhiêu.
+    Column(
         modifier = Modifier
             .fillMaxWidth()
-            .height(390.dp)
+            .fillMaxHeight()
             .clickable { onSyncClick() },
-        contentAlignment = Alignment.Center
+        horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        // --- 1. BÁT QUÁI ÂM DƯƠNG TRẬN - BẦU TRỜI PHÍA TRÊN (NHẤT NIỆM TIÊU DAO) ---
-        TaiJiBaguaDisc(
-            modifier = Modifier
-                .size(260.dp)
-                .align(Alignment.TopCenter)
-                .offset(y = 10.dp),
-            color = themeColor
-        )
+        // --- VÙNG HÌNH: chiếm hết chỗ còn lại sau khi chữ đã lấy phần của nó ---
+        Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
 
-        // --- 2. HỆ THỐNG GDX / SHADER NỀN ---
-        if (isGdxReady) {
-            LinhCanGdxVisualization(isSyncing, level, path, Modifier.matchParentSize())
+            // Nền nhiều lớp vẽ trước tiên: trời, trăng, ba dãy núi thị sai, mây, sương, hoa bay.
+            // Thiếu lớp này thì nhân vật như bị dán lên một mảng đen phẳng.
+            CultivationBackdrop(path = path, modifier = Modifier.matchParentSize())
+
+            // Bát quái trận làm nền, lùi ra sau và mờ đi để không tranh với nhân vật.
+            TaiJiBaguaDisc(
+                modifier = Modifier.fillMaxHeight(0.92f).aspectRatio(1f).alpha(0.35f),
+                color = themeColor
+            )
+
+            if (isGdxReady) {
+                LinhCanGdxVisualization(isSyncing, level, path, Modifier.matchParentSize())
+            }
+
+            Starfield(Modifier.fillMaxSize())
+            AscendingQiWisps(Modifier.fillMaxSize(), color = themeColor, isSyncing = isSyncing)
+
+            // Vòng tiến trình tu vi, hugging sát nhân vật.
+            //
+            // Ba con số dưới đây đều đã hạ so với bản trước, vì ở mức tiến trình cao vòng này
+            // biến thành một vệt đậm cắt ngang khung và đè lên các nút hai bên: bán kính thu
+            // vào để không chạm nút, nét mảnh lại và làm mờ để nó là **viền** quanh nhân vật
+            // chứ không phải một cung đồ hoạ tranh chú ý với chính nhân vật.
+            CircularProgressIndicator(
+                progress = { animatedProgress },
+                modifier = Modifier.fillMaxHeight(0.66f).aspectRatio(1f).alpha(0.55f),
+                color = themeColor,
+                strokeWidth = 2.dp,
+                trackColor = Color.White.copy(alpha = 0.06f)
+            )
+
+            // Nhân vật: tạo hình riêng theo từng con đường tu hành.
+            CultivatorFigure(
+                path = path,
+                isSyncing = isSyncing,
+                modifier = Modifier.fillMaxHeight(0.78f).aspectRatio(1f)
+            )
         }
 
-        // Starfield & Linh Khí Thăng Hoa
-        Starfield(Modifier.fillMaxSize())
-        AscendingQiWisps(Modifier.fillMaxSize(), color = themeColor, isSyncing = isSyncing)
-
-        // --- 3. NHÂN VẬT TU SĨ TỌA THIỀN & ĐAN ĐIỀN LINH CẦU (CENTER) ---
-        MeditatingCultivator(
-            modifier = Modifier
-                .size(260.dp)
-                .align(Alignment.Center)
-                .offset(y = 15.dp),
-            themeColor = themeColor,
-            isSyncing = isSyncing
-        )
-
-        // Vòng Hào Quang Tiến Trình Tu Vi quanh Nhân Vật
-        CircularProgressIndicator(
-            progress = { animatedProgress },
-            modifier = Modifier
-                .size(230.dp)
-                .align(Alignment.Center)
-                .offset(y = 15.dp),
-            color = themeColor,
-            strokeWidth = 3.5.dp,
-            trackColor = Color.White.copy(alpha = 0.08f)
-        )
-
-        // --- 4. THÔNG TIN TU VI NHẤT NIỆM TIÊU DAO (BOTTOM BAR) ---
+        // --- VÙNG CHỮ: cao vừa đủ nội dung, không bao giờ bị hình lấn vào ---
         Column(
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .padding(bottom = 8.dp),
+            modifier = Modifier.padding(top = 4.dp, bottom = 8.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             val percent = remember(animatedProgress) { (animatedProgress * 100).toInt() }
 
-            // Tên Cảnh Giới Tu Luyện
+            // Tên Cảnh Giới Tu Luyện.
+            //
+            // Dùng font có chân: các game tu tiên vẽ tay đều đặt tiêu đề bằng thư pháp hoặc
+            // font có chân, còn sans-serif mặc định của hệ thống cho cảm giác app tiện ích.
+            // FontFamily.Serif là font hệ thống nên không tốn dung lượng và có đủ dấu tiếng Việt.
             Text(
                 text = RealmSystem.getFullRealmName(level),
                 color = Color.White,
-                fontSize = 20.sp,
-                fontWeight = FontWeight.ExtraBold,
-                letterSpacing = 1.sp
+                fontSize = 21.sp,
+                fontWeight = FontWeight.Bold,
+                fontFamily = FontFamily.Serif,
+                letterSpacing = 1.5.sp
             )
 
             Spacer(Modifier.height(4.dp))
 
-            // Thanh Tiến Trình EXP
+            // Thanh Tiến Trình EXP — vệt sáng chỉ quét khi đang luyện hoá, để lúc đó nổi bật hơn.
+            val shimmer = rememberShimmerBrush(baseColor = themeColor, active = isSyncing)
             Box(
                 modifier = Modifier
                     .width(220.dp)
-                    .height(14.dp)
-                    .clip(RoundedCornerShape(7.dp))
+                    .height(10.dp)
+                    .clip(RoundedCornerShape(5.dp))
                     .background(Color.Black.copy(alpha = 0.6f))
-                    .border(1.dp, themeColor.copy(alpha = 0.4f), RoundedCornerShape(7.dp)),
+                    .border(1.dp, themeColor.copy(alpha = 0.4f), RoundedCornerShape(5.dp)),
                 contentAlignment = Alignment.CenterStart
             ) {
                 Box(
@@ -261,21 +356,27 @@ fun LinhCanVisualization(
                         .fillMaxHeight()
                         .fillMaxWidth(animatedProgress)
                         .background(
-                            Brush.horizontalGradient(
+                            if (isSyncing) shimmer
+                            else Brush.horizontalGradient(
                                 listOf(themeColor.copy(alpha = 0.6f), themeColor)
                             )
                         )
                 )
-                Text(
-                    text = "${String.format(Locale.getDefault(), "%,d", exp)} / ${String.format(Locale.getDefault(), "%,d", expGoal)} ($percent%)",
-                    color = Color.White,
-                    fontSize = 8.5.sp,
-                    fontWeight = FontWeight.Bold,
-                    modifier = Modifier.align(Alignment.Center)
-                )
             }
 
-            Spacer(Modifier.height(6.dp))
+            Spacer(Modifier.height(3.dp))
+
+            // Số EXP đặt **ngoài** thanh, không nhồi vào trong.
+            // Nhồi vào trong thì chiều cao chữ phụ thuộc cỡ chữ hệ thống: máy đặt cỡ chữ lớn là
+            // chữ vượt quá thanh và bị cắt ngang — đúng lỗi thấy trên máy thật.
+            Text(
+                text = "${animatedCountText(exp)} / ${String.format(Locale.getDefault(), "%,d", expGoal)}  ($percent%)",
+                color = Color.White.copy(alpha = 0.85f),
+                fontSize = 10.sp,
+                fontWeight = FontWeight.Bold
+            )
+
+            Spacer(Modifier.height(4.dp))
 
             // Tốc Độ Tu Luyện & Chu Thiên
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -293,15 +394,17 @@ fun LinhCanVisualization(
 
             Spacer(Modifier.height(2.dp))
 
-            // Lực chiến
+            // Lực chiến — nảy một nhịp mỗi lần đột phá cảnh giới, không cần thêm chữ báo hiệu.
             val combatPower = remember(exp, level) { (exp * 0.5 + level * 1000).toInt() }
+            val powerBump = rememberBumpScale(level)
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text("Lực chiến: ", color = Color.Gray, fontSize = 10.sp)
                 Text(
-                    String.format(Locale.getDefault(), "%,d", combatPower),
+                    animatedCountText(combatPower),
                     color = GoldTien,
                     fontSize = 13.sp,
-                    fontWeight = FontWeight.Bold
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.graphicsLayer { scaleX = powerBump; scaleY = powerBump }
                 )
             }
         }
@@ -447,12 +550,25 @@ fun BuffItem(icon: ImageVector, label1: String, label2: String, color: Color) {
 }
 
 @Composable
-fun TuLuyenButtonArea(onSyncClick: () -> Unit) {
+fun TuLuyenButtonArea(
+    onSyncClick: () -> Unit,
+    onTamMaClick: () -> Unit = {},
+    isSyncing: Boolean = false
+) {
     val infiniteTransition = rememberInfiniteTransition(label = "ButtonPulse")
     val scale by infiniteTransition.animateFloat(
         initialValue = 1f, targetValue = 1.04f,
         animationSpec = infiniteRepeatable(animation = tween(1200, easing = FastOutSlowInEasing), repeatMode = RepeatMode.Reverse),
         label = "pulse"
+    )
+
+    // Phản hồi khi nhấn, nhân vào nhịp đập nền để hai chuyển động không triệt tiêu nhau.
+    val pressInteraction = remember { MutableInteractionSource() }
+    val isPressed by pressInteraction.collectIsPressedAsState()
+    val pressScale by animateFloatAsState(
+        targetValue = if (isPressed) 0.95f else 1f,
+        animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessHigh),
+        label = "syncPress"
     )
 
     val shimmerOffset by infiniteTransition.animateFloat(
@@ -473,46 +589,69 @@ fun TuLuyenButtonArea(onSyncClick: () -> Unit) {
                 .fillMaxWidth(0.85f)
                 .height(82.dp)
                 .graphicsLayer {
-                    scaleX = scale
-                    scaleY = scale
+                    scaleX = scale * pressScale
+                    scaleY = scale * pressScale
                 }
                 .clip(RoundedCornerShape(41.dp))
                 .background(buttonBrush)
                 .border(2.dp, GoldTien, RoundedCornerShape(41.dp))
-                .clickable { onSyncClick() }, 
+                .clickable(
+                    interactionSource = pressInteraction,
+                    indication = null,
+                    enabled = !isSyncing
+                ) { onSyncClick() },
             contentAlignment = Alignment.Center
         ) {
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                Text("Vận Công Luyện Khí", color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Black)
-                Text("Luyện hóa linh khí thu thập được", color = Color.White.copy(0.85f), fontSize = 11.sp, fontWeight = FontWeight.Medium)
+                Text(
+                    if (isSyncing) "Đang Luyện Hoá..." else "Vận Công Luyện Khí",
+                    color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Black
+                )
+                Text(
+                    if (isSyncing) "Chân khí đang chuyển vận, chớ ngắt giữa dòng"
+                    else "Luyện hóa linh khí thu thập được",
+                    color = Color.White.copy(0.85f), fontSize = 11.sp, fontWeight = FontWeight.Medium
+                )
             }
         }
         Spacer(Modifier.height(16.dp))
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+            // Tâm Ma sinh ra từ stress, nên nút này dẫn tới đúng chỗ xem stress đang thế nào.
             Button(
-                onClick = {}, 
-                modifier = Modifier.weight(1f).height(46.dp), 
-                colors = ButtonDefaults.buttonColors(containerColor = SurfaceDark), 
-                border = BorderStroke(1.dp, PurpleQi.copy(0.4f)), 
+                onClick = onTamMaClick,
+                modifier = Modifier.weight(1f).height(46.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = SurfaceDark),
+                border = BorderStroke(1.dp, PurpleQi.copy(0.4f)),
                 shape = RoundedCornerShape(12.dp)
             ) {
                 Icon(Icons.Default.FlashOn, null, tint = PurpleQi, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(8.dp))
                 Column {
-                    Text("Khiêu Chiến", fontSize = 8.sp, color = Color.Gray)
+                    Text("Soi Chiếu", fontSize = 8.sp, color = Color.Gray)
                     Text("Tâm Ma", fontSize = 12.sp, color = Color.White, fontWeight = FontWeight.Bold)
                 }
             }
+
+            // Công Pháp chưa được xây dựng. Hiển thị trạng thái khoá rõ ràng thay vì một nút
+            // trông bấm được nhưng không làm gì — nút giả gây mất tin tưởng nhanh hơn là
+            // thừa nhận tính năng chưa có.
             Button(
-                onClick = {}, 
-                modifier = Modifier.weight(1f).height(46.dp), 
-                colors = ButtonDefaults.buttonColors(containerColor = SurfaceDark), 
-                border = BorderStroke(1.dp, CyanEnergy.copy(0.4f)), 
+                onClick = {},
+                enabled = false,
+                modifier = Modifier.weight(1f).height(46.dp),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = SurfaceDark,
+                    disabledContainerColor = SurfaceDark.copy(0.5f)
+                ),
+                border = BorderStroke(1.dp, Color.White.copy(0.12f)),
                 shape = RoundedCornerShape(12.dp)
             ) {
-                Icon(Icons.Default.NightsStay, null, tint = CyanEnergy, modifier = Modifier.size(18.dp))
+                Icon(Icons.Default.Lock, null, tint = Color.Gray, modifier = Modifier.size(16.dp))
                 Spacer(Modifier.width(8.dp))
-                Text("Công Pháp", fontSize = 12.sp, color = Color.White, fontWeight = FontWeight.Bold)
+                Column {
+                    Text("Chưa khai mở", fontSize = 8.sp, color = Color.Gray)
+                    Text("Công Pháp", fontSize = 12.sp, color = Color.Gray, fontWeight = FontWeight.Bold)
+                }
             }
         }
     }
@@ -723,9 +862,9 @@ fun MetricSmall(value: String, unit: String) {
 }
 
 @Composable
-fun MenuIcon(icon: ImageVector, label: String) {
+fun MenuIcon(icon: ImageVector, label: String, onClick: (() -> Unit)? = null) {
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
-        Box(Modifier.size(45.dp).clip(RoundedCornerShape(8.dp)).background(Color.White.copy(alpha = 0.05f)).border(1.dp, Color.White.copy(alpha = 0.1f), RoundedCornerShape(8.dp)), contentAlignment = Alignment.Center) {
+        Box(Modifier.size(45.dp).clip(RoundedCornerShape(8.dp)).background(Color.White.copy(alpha = 0.05f)).border(1.dp, Color.White.copy(alpha = 0.1f), RoundedCornerShape(8.dp)).let { if (onClick != null) it.clickable { onClick() } else it }, contentAlignment = Alignment.Center) {
             Icon(icon, null, Modifier.size(24.dp), tint = GoldTien)
         }
         Text(label, color = Color.Gray, fontSize = 7.sp, modifier = Modifier.padding(top = 4.dp))

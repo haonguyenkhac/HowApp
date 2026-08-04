@@ -6,8 +6,18 @@ import androidx.room.Room
 import androidx.room.RoomDatabase
 
 @Database(
-    entities = [LinhThuEntity::class, SpawnEntity::class, PlayerCurrencyEntity::class],
-    version = 2,
+    entities = [
+        LinhThuEntity::class,
+        SpawnEntity::class,
+        PlayerCurrencyEntity::class,
+        DailyQuestEntity::class,
+        LinhDiaPoiEntity::class,
+        MapTileEntity::class,
+        EquipmentEntity::class,
+        PillStockEntity::class,
+        PillEffectEntity::class
+    ],
+    version = 5,
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {

@@ -37,6 +37,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.howapp.ui.theme.*
+import com.example.howapp.utils.ElementSystem
 import com.example.howapp.viewmodel.BattleOutcome
 import com.example.howapp.viewmodel.BattleSkill
 import com.example.howapp.viewmodel.BattleUiState
@@ -68,9 +69,34 @@ fun BattleScreen(
             StatBar("Yêu Khí", battle.monsterHp, battle.monsterMaxHp, RedBlood)
 
             Spacer(Modifier.height(24.dp))
-            Text("Đạo Hữu", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("Đạo Hữu", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                Spacer(Modifier.width(8.dp))
+                val (playerElementLabel, playerElementColor) = elementLabelAndColor(battle.playerElement)
+                Text(playerElementLabel, color = playerElementColor, fontSize = 10.sp)
+                Spacer(Modifier.width(8.dp))
+                elementRelationBadge(battle.playerElement, battle.monster.element)?.let { (text, color) ->
+                    Text(text, color = color, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                }
+            }
             StatBar("Khí Huyết", battle.playerHp, battle.playerMaxHp, GreenLife)
             StatBar("Chân Khí", battle.playerMp, battle.playerMaxMp, CyanEnergy)
+
+            if (battle.pets.isNotEmpty()) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Text("Trợ chiến:", color = Color.Gray, fontSize = 10.sp)
+                    battle.pets.forEach { pet ->
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            "${pet.emoji} ${pet.displayName}",
+                            color = elementLabelAndColor(pet.element).second,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
+                Spacer(Modifier.height(8.dp))
+            }
 
             Spacer(Modifier.height(16.dp))
             Column(
@@ -104,6 +130,18 @@ fun BattleScreen(
             }
         }
     }
+}
+
+/** Nhãn ngắn cho quan hệ ngũ hành giữa người chơi và yêu thú; null khi trung tính. */
+private fun elementRelationBadge(
+    playerElement: com.example.howapp.data.QiType,
+    monsterElement: com.example.howapp.data.QiType
+): Pair<String, Color>? = when (ElementSystem.relationOf(playerElement, monsterElement)) {
+    ElementSystem.Relation.KHAC -> "⚔ TƯƠNG KHẮC ×1.35" to GreenLife
+    ElementSystem.Relation.BI_KHAC -> "⚠ BỊ ÁP CHẾ ×0.75" to RedBlood
+    ElementSystem.Relation.SINH -> "◇ TƯƠNG SINH ×0.90" to Color.Gray
+    ElementSystem.Relation.HON_DON -> "✦ HỖN ĐỘN ×1.15" to GoldTien
+    ElementSystem.Relation.TRUNG_TINH -> null
 }
 
 @Composable

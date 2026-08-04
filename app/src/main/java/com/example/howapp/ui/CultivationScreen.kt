@@ -1,6 +1,7 @@
 package com.example.howapp.ui
 
 import androidx.compose.animation.*
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -32,7 +33,10 @@ fun CultivationScreen(viewModel: CultivationViewModel, mapViewModel: MapViewMode
     val mapUiState by mapViewModel.uiState.collectAsState()
     val level = uiState.level
 
-    fun bonusFor(stat: com.example.howapp.data.map.StatType): Float = mapUiState.equippedStatBonuses[stat] ?: 0f
+    // Chỉ số cộng gộp từ hai nguồn: linh thú đang ngự và trang bị đang mang.
+    val gearBonuses = mapUiState.equippedStatBonusesFromGear
+    fun bonusFor(stat: com.example.howapp.data.map.StatType): Float =
+        (mapUiState.equippedStatBonuses[stat] ?: 0f) + (gearBonuses[stat] ?: 0f)
     val effectiveStats = com.example.howapp.viewmodel.PlayerBattleStats(
         level = uiState.level,
         str = uiState.statSTR + bonusFor(com.example.howapp.data.map.StatType.STR),
@@ -56,17 +60,100 @@ fun CultivationScreen(viewModel: CultivationViewModel, mapViewModel: MapViewMode
         }
     }
 
+    // Hệ số linh địa nằm ở MapViewModel nhưng EXP do CultivationViewModel giữ — nối tại đây.
+    LaunchedEffect(Unit) {
+        viewModel.setLinhDiaBonusProvider { mapViewModel.currentLinhDiaCultivationBonus() }
+        viewModel.setPillConsumers(
+            expBoost = { mapViewModel.consumeExpBoostIfActive() },
+            tribulationShield = { mapViewModel.consumeTribulationShieldIfActive() }
+        )
+    }
+
+    // Slot ngự thú mở thêm theo Đại Cảnh Giới.
+    LaunchedEffect(uiState.level) { mapViewModel.updatePetSlots(uiState.level) }
+
+    // Tự động tương tác khi đi tới sát thực thể phải khởi được trận đấu mà không cần người
+    // chơi chạm vào marker, nên MapViewModel cần sẵn chỉ số thay vì chờ UI truyền vào.
+    LaunchedEffect(effectiveStats) { mapViewModel.updatePlayerStats(effectiveStats) }
+
+    // Ngũ hành bản thân, thiên thời và buff quyết định sát thương, nhưng chỉ CultivationViewModel biết.
+    LaunchedEffect(uiState.dominantQi, uiState.currentWeather?.type, uiState.activeBuffs) {
+        mapViewModel.updateCombatContext(
+            playerElement = uiState.dominantQi,
+            weatherQi = uiState.currentWeather?.type?.qi,
+            buffs = uiState.activeBuffs
+        )
+    }
+
+    // --- Nhật Khoá: hai ViewModel giữ hai nửa dữ liệu nên nối tại đây, cùng kiểu với thưởng trận đấu ---
+
+    // Bước chân hôm nay (Health Connect) đẩy sang tiến độ nhiệm vụ.
+    LaunchedEffect(uiState.steps) { mapViewModel.reportDailySteps(uiState.steps) }
+
+    // Báo cáo luyện hoá hiện ra đúng khi một lần luyện công thành công.
+    LaunchedEffect(uiState.showCultivationReport) {
+        if (uiState.showCultivationReport) mapViewModel.reportCultivationSession()
+    }
+
+    // EXP thưởng nhiệm vụ do MapViewModel ghi nhận, CultivationViewModel mới là nơi giữ tu vi.
+    LaunchedEffect(mapUiState.questExpToGrant) {
+        if (mapUiState.questExpToGrant > 0f) {
+            viewModel.adminAddExp(mapUiState.questExpToGrant)
+            mapViewModel.consumeQuestExp()
+        }
+    }
+
+    var showEquipmentShop by remember { mutableStateOf(false) }
+    var showFurnace by remember { mutableStateOf(false) }
+
     Box(Modifier.fillMaxSize()) {
         // LỚP 1: MÀN HÌNH CHÍNH
         Column(Modifier.fillMaxSize()) {
             Box(Modifier.weight(1f)) {
-                when (uiState.selectedTab) {
-                    0 -> TabTuLuyen(uiState, viewModel)
+                // Đổi tab có chuyển cảnh mờ + dịch nhẹ, thay vì thay thế đột ngột.
+                // Bản đồ (tab 5) bị loại khỏi animation: MapView không nên bị tạo lại/mờ dần
+                // vì mỗi lần khởi tạo là một lần tải lại tile.
+                val animatedTabs = uiState.selectedTab != 5
+                AnimatedContent(
+                    targetState = uiState.selectedTab,
+                    transitionSpec = {
+                        if (animatedTabs) {
+                            (fadeIn(tween(Motion.STANDARD)) +
+                                slideInVertically(tween(Motion.STANDARD)) { it / 14 })
+                                .togetherWith(fadeOut(tween(Motion.QUICK)))
+                        } else {
+                            fadeIn(tween(0)).togetherWith(fadeOut(tween(0)))
+                        }
+                    },
+                    label = "tabSwitch"
+                ) { tab ->
+                when (tab) {
+                    0 -> TabTuLuyen(
+                        uiState = uiState,
+                        viewModel = viewModel,
+                        claimableQuestCount = com.example.howapp.data.map.DailyQuest.claimableCount(mapUiState.dailyQuest),
+                        onQuestClick = { viewModel.setShowQuests(true) }
+                    )
                     1 -> TabCanhGioi(uiState, viewModel)
-                    2 -> TabTuiDo(mapUiState.caughtPets, mapUiState.currency, onToggleEquip = mapViewModel::togglePetEquipped)
+                    2 -> TabTuiDo(
+                        caughtPets = mapUiState.caughtPets,
+                        currency = mapUiState.currency,
+                        onToggleEquip = mapViewModel::togglePetEquipped,
+                        petSlots = mapUiState.petSlots,
+                        onSummonInAr = { mapViewModel.startArSummon(it) },
+                        equipment = mapUiState.equipment,
+                        pillStockOf = { mapUiState.pillCount(it) },
+                        pillEffects = mapUiState.pillEffects,
+                        onToggleGear = { mapViewModel.toggleEquipmentEquipped(it) },
+                        onUpgradeGear = { mapViewModel.upgradeEquipment(it) },
+                        onOpenShop = { showEquipmentShop = true },
+                        onOpenFurnace = { showFurnace = true },
+                        onConsumePill = { mapViewModel.consumePill(it) }
+                    )
                     3 -> TabCaiDat(uiState, viewModel, healthConnectStatus)
                     4 -> Box(Modifier.fillMaxSize()) { /* Placeholder để hiển thị lớp 5 */ }
                     5 -> LocationPermissionGate(mapViewModel) { MapScreen(mapViewModel, effectiveStats) }
+                }
                 }
             }
             BottomNavBar(
@@ -88,6 +175,54 @@ fun CultivationScreen(viewModel: CultivationViewModel, mapViewModel: MapViewMode
             CultivationReportDialog(
                 report = uiState.lastCultivationReport,
                 onDismiss = { viewModel.dismissCultivationReport() }
+            )
+        }
+
+        if (showEquipmentShop) {
+            EquipmentShopDialog(
+                linhThach = mapUiState.currency?.linhThach ?: 0,
+                playerLevel = uiState.level,
+                onBuy = { mapViewModel.buyEquipment(it, uiState.level) },
+                onDismiss = { showEquipmentShop = false }
+            )
+        }
+
+        if (showFurnace) {
+            FurnaceDialog(
+                linhThach = mapUiState.currency?.linhThach ?: 0,
+                yeuDan = mapUiState.currency?.yeuDan ?: 0,
+                playerLevel = uiState.level,
+                onCraft = { mapViewModel.craftPill(it, uiState.level) },
+                onDismiss = { showFurnace = false }
+            )
+        }
+
+        mapUiState.inventoryNotice?.let { notice ->
+            AlertDialog(
+                onDismissRequest = { mapViewModel.dismissInventoryNotice() },
+                confirmButton = {
+                    TextButton(onClick = { mapViewModel.dismissInventoryNotice() }) {
+                        Text("XÁC NHẬN", color = GoldTien)
+                    }
+                },
+                text = { Text(notice) }
+            )
+        }
+
+        if (mapUiState.equipError != null) {
+            AlertDialog(
+                onDismissRequest = { mapViewModel.dismissEquipError() },
+                confirmButton = { TextButton(onClick = { mapViewModel.dismissEquipError() }) { Text("ĐÃ HIỂU") } },
+                title = { Text("Ngự Thú Có Hạn") },
+                text = { Text(mapUiState.equipError!!) }
+            )
+        }
+
+        if (uiState.showQuests) {
+            DailyQuestDialog(
+                progress = mapUiState.dailyQuest,
+                onClaim = { mapViewModel.claimQuestReward(it) },
+                onDismiss = { viewModel.setShowQuests(false) }
             )
         }
 
@@ -226,6 +361,16 @@ fun CultivationScreen(viewModel: CultivationViewModel, mapViewModel: MapViewMode
                 uiState = uiState,
                 onBack = { viewModel.setShowQiDetail(false) },
                 onPeriodSelected = { viewModel.updateSelectedPeriod(it) }
+            )
+        }
+
+        // LỚP 7: CẢNH GIỚI AR — nằm trên tất cả, kể cả thanh điều hướng, vì camera cần toàn màn hình
+        mapUiState.arSession?.let { session ->
+            BackHandler { mapViewModel.dismissArSession() }
+            ArEncounterScreen(
+                session = session,
+                onOutcome = { mapViewModel.resolveArOutcome(it) },
+                onDismiss = { mapViewModel.dismissArSession() }
             )
         }
     }

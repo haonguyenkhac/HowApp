@@ -2,6 +2,7 @@ package com.example.howapp.data
 
 import android.util.Log
 import androidx.health.connect.client.HealthConnectClient
+import com.example.howapp.data.map.LocationTrackingService
 import androidx.health.connect.client.permission.HealthPermission
 import androidx.health.connect.client.records.*
 import androidx.health.connect.client.request.AggregateGroupByDurationRequest
@@ -17,6 +18,10 @@ import java.time.LocalDateTime
 import java.time.Period
 import java.time.ZonedDateTime
 import java.time.temporal.ChronoUnit
+
+// Dùng khi chưa có GPS fix (lần chạy đầu, hoặc người chơi từ chối quyền vị trí).
+private const val FALLBACK_WEATHER_LAT = 21.02
+private const val FALLBACK_WEATHER_LNG = 105.85
 
 class HealthManager(val healthConnectClient: HealthConnectClient?) {
 
@@ -349,10 +354,10 @@ class HealthManager(val healthConnectClient: HealthConnectClient?) {
 
     fun getWeatherForHour(hour: Int): WeatherInfo {
         return cachedHourlyWeather[hour] ?: when {
-            hour in 11..15 -> WeatherInfo(32.0, false, true)
-            hour in 18..22 -> WeatherInfo(24.0, true, false)
-            hour in 5..9 -> WeatherInfo(22.0, false, false)
-            else -> WeatherInfo(27.0, false, false)
+            hour in 11..15 -> WeatherInfo(WeatherType.CLEAR, 32.0)
+            hour in 18..22 -> WeatherInfo(WeatherType.DRIZZLE, 24.0)
+            hour in 5..9 -> WeatherInfo(WeatherType.PARTLY_CLOUDY, 22.0)
+            else -> WeatherInfo(WeatherType.OVERCAST, 27.0)
         }
     }
 
@@ -365,13 +370,20 @@ class HealthManager(val healthConnectClient: HealthConnectClient?) {
     private suspend fun fetchRealWeather() {
         withContext(Dispatchers.IO) {
             try {
-                val urlStr = "https://api.open-meteo.com/v1/forecast?latitude=21.02&longitude=105.85&current_weather=true&hourly=temperature_2m,precipitation_probability"
+                // Thiên thời phải khớp với chỗ Đạo Hữu đang đứng, nên ưu tiên GPS thật;
+                // timezone=auto để chỉ số giờ trong mảng "hourly" trùng với giờ địa phương.
+                val fix = LocationTrackingService.currentLocation.value
+                val lat = fix?.latitude ?: FALLBACK_WEATHER_LAT
+                val lng = fix?.longitude ?: FALLBACK_WEATHER_LNG
+                val urlStr = "https://api.open-meteo.com/v1/forecast?latitude=$lat&longitude=$lng" +
+                        "&hourly=temperature_2m,precipitation_probability,weathercode,windspeed_10m" +
+                        "&timezone=auto"
                 val url = java.net.URL(urlStr)
                 val connection = url.openConnection() as java.net.HttpURLConnection
                 connection.requestMethod = "GET"
                 connection.connectTimeout = 5000
                 connection.readTimeout = 5000
-                
+
                 if (connection.responseCode == 200) {
                     val text = connection.inputStream.bufferedReader().readText()
                     parseWeatherJson(text)
@@ -382,32 +394,42 @@ class HealthManager(val healthConnectClient: HealthConnectClient?) {
         }
     }
 
+    /** Trích xuất một mảng số từ khối "hourly" của JSON trả về bởi Open-Meteo. */
+    private fun extractHourlyArray(json: String, key: String): List<Double> {
+        val marker = "\"$key\":["
+        val start = json.indexOf(marker)
+        if (start == -1) return emptyList()
+        val contentStart = start + marker.length
+        val end = json.indexOf("]", contentStart)
+        if (end == -1) return emptyList()
+        return json.substring(contentStart, end).split(",").mapNotNull { it.trim().toDoubleOrNull() }
+    }
+
     private fun parseWeatherJson(json: String) {
         try {
             // Phân tích JSON thủ công đơn giản (Vì không có thư viện parse JSON mạnh)
+            val temps = extractHourlyArray(json, "temperature_2m")
+            val precips = extractHourlyArray(json, "precipitation_probability")
+            val codes = extractHourlyArray(json, "weathercode")
+            val winds = extractHourlyArray(json, "windspeed_10m")
+
+            if (temps.isEmpty() || codes.isEmpty()) return
+
             val hourlyMap = mutableMapOf<Int, WeatherInfo>()
-            
-            // Tìm mảng hourly/temperature_2m và hourly/precipitation_probability
-            val tempIndex = json.indexOf("\"temperature_2m\":[")
-            val precipIndex = json.indexOf("\"precipitation_probability\":[")
-            
-            if (tempIndex != -1 && precipIndex != -1) {
-                val temps = json.substring(tempIndex + 18, json.indexOf("]", tempIndex)).split(",")
-                val precips = json.substring(precipIndex + 29, json.indexOf("]", precipIndex)).split(",")
-                
-                // Lấy 24 giờ đầu tiên
-                for (i in 0 until 24.coerceAtMost(temps.size).coerceAtMost(precips.size)) {
-                    val t = temps[i].toDoubleOrNull() ?: 25.0
-                    val p = precips[i].toIntOrNull() ?: 0
-                    hourlyMap[i] = WeatherInfo(
-                        temp = t,
-                        isRaining = p > 30, // Coi là mưa nếu xác suất > 30%
-                        isSunny = p < 10 && t > 28 // Coi là nắng nếu mưa ít và nóng
-                    )
-                }
-                cachedHourlyWeather = hourlyMap
-                Log.d("HealthManager", "Đã cập nhật Thiên Địa Linh Khí từ API thực!")
+            val hours = 24.coerceAtMost(temps.size).coerceAtMost(codes.size)
+            for (i in 0 until hours) {
+                val temp = temps[i]
+                val wind = winds.getOrElse(i) { 0.0 }
+                val code = codes[i].toInt()
+                hourlyMap[i] = WeatherInfo(
+                    type = WeatherType.fromWmoCode(code, wind),
+                    temp = temp,
+                    windSpeedKmh = wind,
+                    precipitationChance = precips.getOrElse(i) { 0.0 }.toInt()
+                )
             }
+            cachedHourlyWeather = hourlyMap
+            Log.d("HealthManager", "Đã cập nhật Thiên Địa Linh Khí từ API thực! ($hours giờ)")
         } catch (e: Exception) {
             Log.e("HealthManager", "JSON Parse Error: ${e.message}")
         }
@@ -485,8 +507,6 @@ data class SleepStageData(val stageType: Int, val durationMinutes: Int)
 // --- RPG Hệ thống mới ---
 enum class QiType { FIRE, WATER, WOOD, METAL, EARTH, CHAOS }
 enum class CultivationPath { ORTHODOX, DEMONIC, CHAOS }
-
-data class WeatherInfo(val temp: Double, val isRaining: Boolean, val isSunny: Boolean)
 
 data class HealthDataResult(
     val steps: Int,

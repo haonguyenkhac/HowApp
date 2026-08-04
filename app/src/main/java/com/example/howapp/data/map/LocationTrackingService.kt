@@ -26,20 +26,39 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
 /**
- * Foreground location service. Deliberately uses balanced-power accuracy with a
- * 30-60s interval rather than continuous high-accuracy tracking, to keep battery
- * impact reasonable for a background-running hobby app.
+ * Foreground location service với hai chế độ:
+ *
+ * - [TrackingMode.ECO]: balanced-power, 30–45s. Dùng khi người chơi không mở bản đồ —
+ *   đủ để biết đại khái đang ở đâu mà không ngốn pin.
+ * - [TrackingMode.PRECISE]: high-accuracy, 1s. Bật khi tab Bản Đồ đang mở, vì tầm thu
+ *   phục chỉ 50m nên sai số ~100m của chế độ ECO là không dùng được.
+ *
+ * Chỉ đổi chế độ theo vòng đời màn hình bản đồ, không bật PRECISE vĩnh viễn.
  */
 class LocationTrackingService : Service() {
+
+    enum class TrackingMode { ECO, PRECISE }
 
     companion object {
         const val ACTION_START = "com.example.howapp.action.START_LOCATION_TRACKING"
         const val ACTION_STOP = "com.example.howapp.action.STOP_LOCATION_TRACKING"
+        const val ACTION_SET_MODE = "com.example.howapp.action.SET_TRACKING_MODE"
+        const val EXTRA_MODE = "tracking_mode"
         private const val CHANNEL_ID = "location_tracking_channel"
         private const val NOTIFICATION_ID = 1001
 
+        // Cập nhật mỗi giây, và chấp nhận bản fix sớm nhất là 500ms — đủ mượt để nội suy
+        // vị trí trên bản đồ giống Google Maps mà vẫn không bắt GPS chạy hết công suất.
+        private const val PRECISE_INTERVAL_MS = 1_000L
+        private const val PRECISE_MIN_INTERVAL_MS = 500L
+        private const val ECO_INTERVAL_MS = 45_000L
+        private const val ECO_MIN_INTERVAL_MS = 30_000L
+
         private val _currentLocation = MutableStateFlow<Location?>(null)
         val currentLocation: StateFlow<Location?> = _currentLocation.asStateFlow()
+
+        private val _trackingMode = MutableStateFlow(TrackingMode.ECO)
+        val trackingMode: StateFlow<TrackingMode> = _trackingMode.asStateFlow()
 
         fun start(context: Context) {
             val intent = Intent(context, LocationTrackingService::class.java).setAction(ACTION_START)
@@ -48,6 +67,15 @@ class LocationTrackingService : Service() {
 
         fun stop(context: Context) {
             context.startService(Intent(context, LocationTrackingService::class.java).setAction(ACTION_STOP))
+        }
+
+        /** Gọi khi màn hình bản đồ mở (PRECISE) hoặc đóng (ECO). */
+        fun setMode(context: Context, mode: TrackingMode) {
+            if (_trackingMode.value == mode) return
+            val intent = Intent(context, LocationTrackingService::class.java)
+                .setAction(ACTION_SET_MODE)
+                .putExtra(EXTRA_MODE, mode.name)
+            context.startForegroundService(intent)
         }
     }
 
@@ -66,6 +94,13 @@ class LocationTrackingService : Service() {
                 stopTracking()
                 stopSelf()
             }
+            ACTION_SET_MODE -> {
+                val mode = intent.getStringExtra(EXTRA_MODE)
+                    ?.let { runCatching { TrackingMode.valueOf(it) }.getOrNull() }
+                    ?: TrackingMode.ECO
+                _trackingMode.value = mode
+                startTracking()
+            }
             else -> startTracking()
         }
         return START_STICKY
@@ -81,9 +116,22 @@ class LocationTrackingService : Service() {
             return
         }
 
-        val request = LocationRequest.Builder(Priority.PRIORITY_BALANCED_POWER_ACCURACY, 45_000L)
-            .setMinUpdateIntervalMillis(30_000L)
-            .build()
+        // Đăng ký lại từ đầu để đổi chế độ có hiệu lực ngay.
+        stopTracking()
+
+        val request = when (_trackingMode.value) {
+            TrackingMode.PRECISE ->
+                LocationRequest.Builder(Priority.PRIORITY_HIGH_ACCURACY, PRECISE_INTERVAL_MS)
+                    .setMinUpdateIntervalMillis(PRECISE_MIN_INTERVAL_MS)
+                    .setMinUpdateDistanceMeters(0f)
+                    .setWaitForAccurateLocation(false)
+                    .build()
+
+            TrackingMode.ECO ->
+                LocationRequest.Builder(Priority.PRIORITY_BALANCED_POWER_ACCURACY, ECO_INTERVAL_MS)
+                    .setMinUpdateIntervalMillis(ECO_MIN_INTERVAL_MS)
+                    .build()
+        }
 
         val locationCallback = object : LocationCallback() {
             override fun onLocationResult(result: LocationResult) {

@@ -6,6 +6,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.howapp.data.*
 import com.example.howapp.utils.CultivationUtils
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -17,6 +18,19 @@ import java.util.*
 
 enum class StatPeriod { DAY, WEEK, MONTH, YEAR }
 
+private const val WEATHER_REFRESH_INTERVAL_MS = 15 * 60 * 1000L
+private val WEATHER_BUFF_TYPES = setOf(
+    BuffType.THIEN_LOI_THI_LUYEN, BuffType.MEO_VU, BuffType.TUYET_LUYEN_THE, BuffType.CUONG_PHONG
+)
+
+private fun weatherBuffsFor(weather: WeatherInfo?): Set<BuffType> = when (weather?.type) {
+    WeatherType.THUNDERSTORM, WeatherType.HAILSTORM -> setOf(BuffType.THIEN_LOI_THI_LUYEN)
+    WeatherType.FOG -> setOf(BuffType.MEO_VU)
+    WeatherType.SNOW -> setOf(BuffType.TUYET_LUYEN_THE)
+    WeatherType.WINDY -> setOf(BuffType.CUONG_PHONG)
+    else -> emptySet()
+}
+
 class CultivationViewModel(
     private val prefs: SharedPreferences,
     val healthManager: HealthManager,
@@ -26,11 +40,31 @@ class CultivationViewModel(
     private val _uiState = MutableStateFlow(CultivationUiState())
     val uiState: StateFlow<CultivationUiState> = _uiState.asStateFlow()
 
+    /**
+     * Hệ số tu luyện của linh địa đang đứng. Dữ liệu này nằm ở MapViewModel, nên nhận vào dưới
+     * dạng hàm cấp thay vì tham chiếu chéo hai ViewModel — CultivationScreen nối hai đầu lại.
+     */
+    private var linhDiaBonusProvider: () -> Float = { 1f }
+
+    fun setLinhDiaBonusProvider(provider: () -> Float) {
+        linhDiaBonusProvider = provider
+    }
+
+    /** Tụ Khí Đan và Phá Cảnh Đan nằm ở túi đồ (MapViewModel), nhận vào cùng kiểu như trên. */
+    private var expBoostConsumer: () -> Float = { 1f }
+    private var tribulationShieldConsumer: () -> Boolean = { false }
+
+    fun setPillConsumers(expBoost: () -> Float, tribulationShield: () -> Boolean) {
+        expBoostConsumer = expBoost
+        tribulationShieldConsumer = tribulationShield
+    }
+
     init {
         loadDataFromPrefs()
         setupBleListeners()
         checkHealthPermissions()
         refreshEnvironmentalContext()
+        startPeriodicWeatherRefresh()
     }
 
     private fun loadDataFromPrefs() {
@@ -85,13 +119,47 @@ class CultivationViewModel(
             selectedBleDeviceAddress = prefs.getString("BLE_DEVICE_ADDR", "") ?: ""
         )
         updateCultivationPath()
+        refreshDominantQi()
+    }
+
+    /**
+     * Ngũ hành bản thân = loại linh khí tích lũy được nhiều nhất, tức là kết quả của thói quen
+     * sinh hoạt và thời tiết nơi Đạo Hữu sống. Quyết định tương sinh tương khắc khi giao đấu
+     * (xem ElementSystem), nên phải cập nhật lại mỗi khi kho linh khí thay đổi.
+     */
+    private fun refreshDominantQi() {
+        val dominant = _uiState.value.accumulatedQi
+            .filterValues { it > 0f }
+            .maxByOrNull { it.value }
+            ?.key ?: QiType.EARTH
+        if (dominant != _uiState.value.dominantQi) {
+            _uiState.value = _uiState.value.copy(dominantQi = dominant)
+        }
     }
 
     private fun refreshEnvironmentalContext() {
         viewModelScope.launch {
             val weather = healthManager.fetchCurrentWeather()
             _uiState.value = _uiState.value.copy(currentWeather = weather)
+            refreshWeatherBuffs()
         }
+    }
+
+    /** Tự cảm ứng lại thiên địa (thời tiết) định kỳ trong lúc app đang mở, không cần chờ đồng bộ sức khỏe. */
+    private fun startPeriodicWeatherRefresh() {
+        viewModelScope.launch {
+            while (true) {
+                delay(WEATHER_REFRESH_INTERVAL_MS)
+                refreshEnvironmentalContext()
+            }
+        }
+    }
+
+    /** Cập nhật các buff do thời tiết mang lại mà không ảnh hưởng buff liên quan sức khỏe đã có. */
+    private fun refreshWeatherBuffs() {
+        val current = _uiState.value
+        val nonWeatherBuffs = current.activeBuffs - WEATHER_BUFF_TYPES
+        _uiState.value = current.copy(activeBuffs = nonWeatherBuffs + weatherBuffsFor(current.currentWeather))
     }
 
     private fun updateCultivationPath() {
@@ -205,14 +273,27 @@ class CultivationViewModel(
         var addedYang = 0f
         val absorbedQi = mutableMapOf<QiType, Float>()
 
+        // Tác động riêng của từng dạng thời tiết lên tu luyện (xem WeatherType)
+        val weatherStatBonus = mutableMapOf<StatKey, Float>()
+        var weightedWeatherExpMult = 0f
+
         hourlyDeltaMap.forEach { (hour, delta) ->
             val historicalWeather = healthManager.getWeatherForHour(hour)
-            val qi = CultivationUtils.determineQiType(hour, historicalWeather)
+            val qi = CultivationUtils.determineQiType(historicalWeather)
             val amount = delta * 0.001f
-            
+
             absorbedQi[qi] = (absorbedQi[qi] ?: 0f) + amount
             if (CultivationUtils.isYang(hour)) addedYang += amount else addedYin += amount
-            
+
+            val weatherType = historicalWeather.type
+            weightedWeatherExpMult += delta * weatherType.expMultiplier
+            weatherType.bonusStat?.let { key ->
+                weatherStatBonus[key] = (weatherStatBonus[key] ?: 0f) + amount * weatherType.bonusAmount
+            }
+            weatherType.penaltyStat?.let { key ->
+                weatherStatBonus[key] = (weatherStatBonus[key] ?: 0f) - amount * weatherType.penaltyAmount
+            }
+
             when (qi) {
                 QiType.WOOD -> { 
                     addedDEX += amount * 0.5f 
@@ -271,6 +352,16 @@ class CultivationViewModel(
         if (_uiState.value.currentPath == CultivationPath.DEMONIC) {
             expMultiplier = 3.0f // Ma Đạo tăng cấp nhanh (Master Design)
         }
+        // Thời tiết thuận lợi (VD: Giông Sét, Tuyết) đẩy nhanh tu vi; thời tiết u ám làm chậm lại
+        val avgWeatherExpMultiplier = if (totalAddedSteps > 0) weightedWeatherExpMult / totalAddedSteps else 1f
+        expMultiplier *= avgWeatherExpMultiplier
+
+        // Đứng trong linh địa (chùa, trường học, công viên...) thì tu luyện nhanh hơn. Đây là
+        // thứ khiến việc đi tới một *địa điểm cụ thể* có giá trị, chứ không chỉ đi cho đủ bước.
+        expMultiplier *= linhDiaBonusProvider()
+
+        // Tụ Khí Đan nếu đã uống — hàm này tự tiêu dược lực khi trả về hệ số.
+        expMultiplier *= expBoostConsumer()
 
         val newTotalExp = _uiState.value.totalExp + (totalAddedSteps * 0.1f * expMultiplier)
         
@@ -285,16 +376,16 @@ class CultivationViewModel(
 
         val s = _uiState.value
         _uiState.value = s.copy(
-            statSTR = s.statSTR + addedSTR,
-            statDEX = s.statDEX + addedDEX,
-            statINT = s.statINT + addedINT,
-            statCON = s.statCON + addedCON,
-            statWIS = s.statWIS + addedWIS,
-            statWIL = s.statWIL + addedWIL,
-            statCHA = s.statCHA + addedCHA,
-            statPER = s.statPER + addedPER,
-            statRES = s.statRES + addedRES,
-            statLUK = s.statLUK + addedLUK,
+            statSTR = s.statSTR + addedSTR + (weatherStatBonus[StatKey.STR] ?: 0f),
+            statDEX = s.statDEX + addedDEX + (weatherStatBonus[StatKey.DEX] ?: 0f),
+            statINT = s.statINT + addedINT + (weatherStatBonus[StatKey.INT] ?: 0f),
+            statCON = s.statCON + addedCON + (weatherStatBonus[StatKey.CON] ?: 0f),
+            statWIS = s.statWIS + addedWIS + (weatherStatBonus[StatKey.WIS] ?: 0f),
+            statWIL = s.statWIL + addedWIL + (weatherStatBonus[StatKey.WIL] ?: 0f),
+            statCHA = s.statCHA + addedCHA + (weatherStatBonus[StatKey.CHA] ?: 0f),
+            statPER = s.statPER + addedPER + (weatherStatBonus[StatKey.PER] ?: 0f),
+            statRES = s.statRES + addedRES + (weatherStatBonus[StatKey.RES] ?: 0f),
+            statLUK = s.statLUK + addedLUK + (weatherStatBonus[StatKey.LUK] ?: 0f),
             yinEnergy = s.yinEnergy + addedYin,
             yangEnergy = s.yangEnergy + addedYang,
             totalExp = newTotalExp,
@@ -312,6 +403,7 @@ class CultivationViewModel(
             heartRateHistory = summary.heartRateHistory,
             sleepStages = summary.sleepStages
         )
+        refreshDominantQi()
 
         // Lưu linh khí nhận được hôm nay vào lịch sử (Master Design 3.1)
         absorbedQi.forEach { (type, amount) ->
@@ -346,14 +438,14 @@ class CultivationViewModel(
 
     private fun updateActiveBuffs(summary: com.example.howapp.data.HealthDataResult) {
         val buffs = mutableSetOf<com.example.howapp.data.BuffType>()
-        
+
         if (summary.sleepDurationMinutes > 420) buffs.add(com.example.howapp.data.BuffType.LINH_THAN)
         if (summary.activeMinutes > 30) buffs.add(com.example.howapp.data.BuffType.CHIEN_Y)
         if (summary.steps > 8000) buffs.add(com.example.howapp.data.BuffType.LINH_KHI_DOI_DAO)
         if (summary.stressLevel in 1..29) buffs.add(com.example.howapp.data.BuffType.TAM_NHU)
         if (summary.stressLevel > 70 || summary.sleepDurationMinutes < 240) buffs.add(com.example.howapp.data.BuffType.TAM_MA)
-        
-        _uiState.value = _uiState.value.copy(activeBuffs = buffs)
+
+        _uiState.value = _uiState.value.copy(activeBuffs = buffs + weatherBuffsFor(_uiState.value.currentWeather))
     }
 
     // --- Admin Tools ---
@@ -499,8 +591,13 @@ class CultivationViewModel(
     fun resolveTribulation() {
         val s = _uiState.value
         
+        // Phá Cảnh Đan bảo đảm vượt kiếp một lần. Kiểm tra trước khi tung xúc xắc, và chỉ tiêu
+        // dược lực khi con đường thật sự có rủi ro — Tiên Đạo vốn 100% thì uống đan là phí.
+        val pathIsRisky = s.currentPath != CultivationPath.ORTHODOX
+        val shielded = pathIsRisky && tribulationShieldConsumer()
+
         // Logic tỉ lệ thành công theo Con Đường (Master Design)
-        val success = when(s.currentPath) {
+        val success = shielded || when(s.currentPath) {
             CultivationPath.ORTHODOX -> true // Tiên Đạo an toàn 100%
             CultivationPath.DEMONIC -> (0..100).random() < 40 // Ma Đạo rủi ro cao (40%)
             CultivationPath.CHAOS -> (0..100).random() < 25 // Song Tu thiên kiếp cực nặng (25%)
@@ -573,6 +670,10 @@ class CultivationViewModel(
 
     fun setSelectedTab(index: Int) {
         _uiState.value = _uiState.value.copy(selectedTab = index)
+    }
+
+    fun setShowQuests(show: Boolean) {
+        _uiState.value = _uiState.value.copy(showQuests = show)
     }
 
     fun updateSelectedPeriod(period: StatPeriod) {
@@ -709,10 +810,12 @@ class CultivationViewModel(
                     sleepMinutes = history.sleepDurationMinutes
                 )
                 
+                refreshDominantQi()
+
                 val todayStr = SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()).format(Date())
                 prefs.edit().putString("LAST_SYNC_DATE", todayStr).apply()
                 (0..23).forEach { hour -> prefs.edit().remove("HOURLY_STEPS_$hour").apply() }
-                
+
                 saveAllDataToPrefs()
             }
             _uiState.value = _uiState.value.copy(isSyncing = false)
@@ -782,6 +885,7 @@ data class CultivationUiState(
     val showTodayDetail: Boolean = false,
     val showRealmDetail: Boolean = false,
     val showHistoryLog: Boolean = false,
+    val showQuests: Boolean = false,
     val showSPO2Detail: Boolean = false,
     val showStressDetail: Boolean = false,
     val isStatsLoading: Boolean = false,

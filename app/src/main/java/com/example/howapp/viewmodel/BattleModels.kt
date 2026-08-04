@@ -28,6 +28,12 @@ enum class BattleOutcome { VICTORY, DEFEAT, FLED }
 data class BattleUiState(
     val spawnId: String,
     val monster: MonsterDefinition,
+    /** Linh thú đang trang bị, đánh kèm mỗi lượt. */
+    val pets: List<MonsterDefinition> = emptyList(),
+    /** Ngũ hành bản thân lúc vào trận, dùng để hiển thị quan hệ tương sinh tương khắc. */
+    val playerElement: com.example.howapp.data.QiType = com.example.howapp.data.QiType.EARTH,
+    /** Trận này đang diễn ra trong Cảnh Giới AR thay vì hộp thoại thường. */
+    val arMode: Boolean = false,
     val playerHp: Float,
     val playerMaxHp: Float,
     val playerMp: Float,
