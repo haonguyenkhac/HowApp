@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.pm.PackageManager
 import android.location.Location
 import android.os.Build
+import android.util.Log
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -45,9 +46,11 @@ import com.example.howapp.utils.LinhDiaSpawnGenerator
 import com.example.howapp.utils.LinhDiaNamer
 import com.example.howapp.utils.RealmSystem
 import com.example.howapp.utils.SpawnGenerator
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import org.osmdroid.util.GeoPoint
@@ -148,86 +151,116 @@ class MapViewModel(
     /** Toàn bộ linh địa đã lưu trên máy; state chỉ giữ phần gần Đạo Hữu để UI khỏi phình. */
     private var allKnownPois: List<LinhDiaPoiEntity> = emptyList()
 
+    private fun launchSafely(tag: String, block: suspend () -> Unit): kotlinx.coroutines.Job =
+        viewModelScope.launch {
+            try {
+                block()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w("MapViewModel", "$tag failed: ${e.message}")
+            }
+        }
+
     init {
         viewModelScope.launch {
-            mapDao.observeCaughtPets().collect { pets ->
-                val bonuses = pets.filter { it.equipped }
-                    .mapNotNull { pet ->
-                        MonsterCatalog.byId(pet.monsterDefId)?.statBonusType?.let { type ->
-                            type to (MonsterCatalog.byId(pet.monsterDefId)?.statBonusAmount ?: 0f)
+            mapDao.observeCaughtPets()
+                .catch { Log.w("MapViewModel", "observeCaughtPets error: ${it.message}") }
+                .collect { pets ->
+                    val bonuses = pets.filter { it.equipped }
+                        .mapNotNull { pet ->
+                            MonsterCatalog.byId(pet.monsterDefId)?.statBonusType?.let { type ->
+                                type to (MonsterCatalog.byId(pet.monsterDefId)?.statBonusAmount ?: 0f)
+                            }
+                        }
+                        .groupBy({ it.first }, { it.second })
+                        .mapValues { (_, amounts) -> amounts.sum() }
+                    _uiState.update { it.copy(caughtPets = pets, equippedStatBonuses = bonuses) }
+                }
+        }
+        viewModelScope.launch {
+            mapDao.observeActiveSpawns()
+                .catch { Log.w("MapViewModel", "observeActiveSpawns error: ${it.message}") }
+                .collect { spawns ->
+                    val models = spawns.mapNotNull { spawn ->
+                        MonsterCatalog.byId(spawn.monsterDefId)?.let { def ->
+                            SpawnUiModel(spawn.spawnId, def, spawn.lat, spawn.lng)
                         }
                     }
-                    .groupBy({ it.first }, { it.second })
-                    .mapValues { (_, amounts) -> amounts.sum() }
-                _uiState.update { it.copy(caughtPets = pets, equippedStatBonuses = bonuses) }
-            }
-        }
-        viewModelScope.launch {
-            mapDao.observeActiveSpawns().collect { spawns ->
-                val models = spawns.mapNotNull { spawn ->
-                    MonsterCatalog.byId(spawn.monsterDefId)?.let { def ->
-                        SpawnUiModel(spawn.spawnId, def, spawn.lat, spawn.lng)
-                    }
+                    _uiState.update { it.copy(nearbySpawns = models) }
                 }
-                _uiState.update { it.copy(nearbySpawns = models) }
-            }
         }
         viewModelScope.launch {
-            mapDao.observeCurrency().collect { currency ->
-                _uiState.update { it.copy(currency = currency) }
-            }
+            mapDao.observeCurrency()
+                .catch { Log.w("MapViewModel", "observeCurrency error: ${it.message}") }
+                .collect { currency ->
+                    _uiState.update { it.copy(currency = currency) }
+                }
         }
-        viewModelScope.launch { mapDao.seedCurrencyIfAbsent() }
+        launchSafely("seedCurrencyIfAbsent") { mapDao.seedCurrencyIfAbsent() }
         viewModelScope.launch {
-            mapDao.observeDailyQuest().collect { quest ->
-                _uiState.update { it.copy(dailyQuest = quest) }
-            }
+            mapDao.observeDailyQuest()
+                .catch { Log.w("MapViewModel", "observeDailyQuest error: ${it.message}") }
+                .collect { quest ->
+                    _uiState.update { it.copy(dailyQuest = quest) }
+                }
         }
-        viewModelScope.launch { ensureQuestDay() }
+        launchSafely("ensureQuestDay") { ensureQuestDay() }
         viewModelScope.launch {
-            mapDao.observeEquipment().collect { items ->
-                _uiState.update { it.copy(equipment = items) }
-            }
-        }
-        viewModelScope.launch {
-            mapDao.observePills().collect { stock ->
-                _uiState.update { it.copy(pills = stock) }
-            }
-        }
-        viewModelScope.launch {
-            mapDao.observePillEffects().collect { effects ->
-                _uiState.update { it.copy(pillEffects = effects ?: PillEffectEntity()) }
-            }
+            mapDao.observeEquipment()
+                .catch { Log.w("MapViewModel", "observeEquipment error: ${it.message}") }
+                .collect { items ->
+                    _uiState.update { it.copy(equipment = items) }
+                }
         }
         viewModelScope.launch {
+            mapDao.observePills()
+                .catch { Log.w("MapViewModel", "observePills error: ${it.message}") }
+                .collect { stock ->
+                    _uiState.update { it.copy(pills = stock) }
+                }
+        }
+        viewModelScope.launch {
+            mapDao.observePillEffects()
+                .catch { Log.w("MapViewModel", "observePillEffects error: ${it.message}") }
+                .collect { effects ->
+                    _uiState.update { it.copy(pillEffects = effects ?: PillEffectEntity()) }
+                }
+        }
+        launchSafely("seedPillEffects") {
             if (mapDao.getPillEffects() == null) mapDao.upsertPillEffects(PillEffectEntity())
         }
         viewModelScope.launch {
-            mapDao.observeAllPois().collect { pois ->
-                allKnownPois = pois
-                _uiState.value.currentLocation?.let { refreshLinhDiaProximity(it, pois) }
-                refreshLinhDiaSpawns(_uiState.value.nearbyLinhDia)
-            }
+            mapDao.observeAllPois()
+                .catch { Log.w("MapViewModel", "observeAllPois error: ${it.message}") }
+                .collect { pois ->
+                    allKnownPois = pois
+                    _uiState.value.currentLocation?.let { refreshLinhDiaProximity(it, pois) }
+                    runCatching { refreshLinhDiaSpawns(_uiState.value.nearbyLinhDia) }
+                }
         }
         viewModelScope.launch {
-            LocationTrackingService.currentLocation.collect { location ->
-                if (!_uiState.value.simulationMode) {
-                    location?.let {
-                        _uiState.update { state ->
-                            state.copy(
-                                locationAccuracyMeters = if (it.hasAccuracy()) it.accuracy else null,
-                                speedMetersPerSecond = if (it.hasSpeed()) it.speed else 0f
-                            )
+            LocationTrackingService.currentLocation
+                .catch { Log.w("MapViewModel", "currentLocation error: ${it.message}") }
+                .collect { location ->
+                    if (!_uiState.value.simulationMode) {
+                        location?.let {
+                            if (!it.latitude.isFinite() || !it.longitude.isFinite()) return@let
+                            _uiState.update { state ->
+                                state.copy(
+                                    locationAccuracyMeters = if (it.hasAccuracy() && it.accuracy.isFinite()) it.accuracy else null,
+                                    speedMetersPerSecond = if (it.hasSpeed() && it.speed.isFinite()) it.speed else 0f
+                                )
+                            }
+                            setEffectiveLocation(GeoPoint(it.latitude, it.longitude))
                         }
-                        setEffectiveLocation(GeoPoint(it.latitude, it.longitude))
                     }
                 }
-            }
         }
         refreshPermissionState()
     }
 
-    private fun refreshPermissionState() {
+    fun refreshPermissionState() {
         val fineGranted = ContextCompat.checkSelfPermission(
             appContext, Manifest.permission.ACCESS_FINE_LOCATION
         ) == PackageManager.PERMISSION_GRANTED
@@ -261,6 +294,7 @@ class MapViewModel(
     }
 
     private fun setEffectiveLocation(point: GeoPoint) {
+        if (!point.latitude.isFinite() || !point.longitude.isFinite()) return
         _uiState.update { current ->
             current.copy(
                 currentLocation = point,
@@ -268,10 +302,10 @@ class MapViewModel(
                 mapCameraCenter = if (current.followMode || current.mapCameraCenter == null) point else current.mapCameraCenter
             )
         }
-        viewModelScope.launch { refreshSpawnsForLocation(point.latitude, point.longitude) }
+        launchSafely("refreshSpawnsForLocation") { refreshSpawnsForLocation(point.latitude, point.longitude) }
         refreshLinhDiaProximity(point, allKnownPois)
         // Phải sinh tao ngộ ngay khi vào tầm một linh địa đã biết sẵn, chứ không chờ Room phát lại.
-        viewModelScope.launch { refreshLinhDiaSpawns(_uiState.value.nearbyLinhDia) }
+        launchSafely("refreshLinhDiaSpawns") { refreshLinhDiaSpawns(_uiState.value.nearbyLinhDia) }
         maybeAutoInteract(point)
         ensureWorldGeometry(point)
         discoverLinhDia(point)
@@ -376,8 +410,12 @@ class MapViewModel(
                         )
                     }
                     is OverpassMapDataSource.Outcome.Error ->
-                        android.util.Log.w("MapViewModel", "Dò linh địa ô $tileKey thất bại: ${result.message}")
+                        Log.w("MapViewModel", "Dò linh địa ô $tileKey thất bại: ${result.message}")
                 }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w("MapViewModel", "discoverLinhDia failed: ${e.message}")
             } finally {
                 tilesBeingFetched.remove(tileKey)
                 _uiState.update { it.copy(isDiscoveringLinhDia = false) }
@@ -470,16 +508,24 @@ class MapViewModel(
 
         worldGeometryJob = viewModelScope.launch {
             _uiState.update { it.copy(isLoadingWorldGeometry = true, worldGeometryError = null) }
-            when (val result = OverpassMapDataSource.fetch(at.latitude, at.longitude, worldGeometryRadiusMeters)) {
-                is OverpassMapDataSource.Outcome.Success ->
-                    _uiState.update {
-                        it.copy(isLoadingWorldGeometry = false, worldMapData = result.data)
-                    }
+            try {
+                when (val result = OverpassMapDataSource.fetch(at.latitude, at.longitude, worldGeometryRadiusMeters)) {
+                    is OverpassMapDataSource.Outcome.Success ->
+                        _uiState.update {
+                            it.copy(isLoadingWorldGeometry = false, worldMapData = result.data)
+                        }
 
-                is OverpassMapDataSource.Outcome.Error ->
-                    _uiState.update {
-                        it.copy(isLoadingWorldGeometry = false, worldGeometryError = result.message)
-                    }
+                    is OverpassMapDataSource.Outcome.Error ->
+                        _uiState.update {
+                            it.copy(isLoadingWorldGeometry = false, worldGeometryError = result.message)
+                        }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _uiState.update {
+                    it.copy(isLoadingWorldGeometry = false, worldGeometryError = e.message ?: "Lỗi tải địa hình")
+                }
             }
         }
     }
@@ -581,10 +627,12 @@ class MapViewModel(
 
     /** Cập nhật vị trí trung tâm và mức thu phóng của MapView để lưu trữ trạng thái camera. */
     fun updateCameraPosition(center: GeoPoint, zoom: Double, userInitiated: Boolean = false) {
+        if (!center.latitude.isFinite() || !center.longitude.isFinite()) return
+        val safeZoom = (if (zoom.isFinite()) zoom else 18.0).coerceIn(3.0, 21.0)
         _uiState.update { current ->
             current.copy(
                 mapCameraCenter = center,
-                mapZoomLevel = zoom,
+                mapZoomLevel = safeZoom,
                 followMode = if (userInitiated) false else current.followMode
             )
         }
@@ -592,10 +640,12 @@ class MapViewModel(
 
     /** Lưu trữ vị trí trung tâm và mức thu phóng khi người dùng cuộn hoặc phóng to/thu nhỏ bản đồ. */
     fun onMapScrolledOrZoomed(center: GeoPoint, zoom: Double) {
+        if (!center.latitude.isFinite() || !center.longitude.isFinite()) return
+        val safeZoom = (if (zoom.isFinite()) zoom else 18.0).coerceIn(3.0, 21.0)
         _uiState.update { current ->
             current.copy(
                 mapCameraCenter = center,
-                mapZoomLevel = zoom,
+                mapZoomLevel = safeZoom,
                 followMode = false
             )
         }
@@ -618,11 +668,11 @@ class MapViewModel(
 
     fun searchPlace(query: String) {
         if (query.isBlank()) return
-        viewModelScope.launch {
+        launchSafely("searchPlace") {
             val result = GeocodingService.search(query, appContext.packageName)
             if (result == null) {
                 _uiState.update { it.copy(searchError = "Không tìm thấy địa danh \"$query\"") }
-                return@launch
+                return@launchSafely
             }
             if (_uiState.value.simulationMode) {
                 _uiState.update { it.copy(simulatedLocation = result, mapCameraTarget = result, mapCameraCenter = result, searchError = null, followMode = true) }
@@ -655,7 +705,7 @@ class MapViewModel(
     /** Bước chân hôm nay do CultivationViewModel (Health Connect) cung cấp. */
     fun reportDailySteps(steps: Int) {
         if (steps <= 0) return
-        viewModelScope.launch {
+        launchSafely("reportDailySteps") {
             ensureQuestDay()
             mapDao.setDailyQuestSteps(steps)
         }
@@ -663,18 +713,18 @@ class MapViewModel(
 
     /** Gọi khi một lần luyện hoá linh khí hoàn tất. */
     fun reportCultivationSession() {
-        viewModelScope.launch {
+        launchSafely("reportCultivationSession") {
             ensureQuestDay()
             mapDao.incrementCultivationSessions()
         }
     }
 
     fun claimQuestReward(quest: DailyQuest) {
-        viewModelScope.launch {
+        launchSafely("claimQuestReward") {
             ensureQuestDay()
             // Xác thực lại trên DB thay vì tin vào state của UI, tránh nhận thưởng hai lần.
-            val progress = mapDao.getDailyQuest() ?: return@launch
-            if (!quest.canClaim(progress)) return@launch
+            val progress = mapDao.getDailyQuest() ?: return@launchSafely
+            if (!quest.canClaim(progress)) return@launchSafely
 
             mapDao.markDailyQuestClaimed(quest.bit)
             when (quest.rewardCurrency) {
@@ -715,7 +765,7 @@ class MapViewModel(
             return
         }
 
-        viewModelScope.launch {
+        launchSafely("buyEquipment") {
             mapDao.addLinhThach(-def.priceLinhThach)
             mapDao.insertEquipment(
                 EquipmentEntity(
@@ -729,19 +779,19 @@ class MapViewModel(
     }
 
     fun upgradeEquipment(uid: Long) {
-        viewModelScope.launch {
-            val item = mapDao.getEquipment(uid) ?: return@launch
-            val def = item.def ?: return@launch
+        launchSafely("upgradeEquipment") {
+            val item = mapDao.getEquipment(uid) ?: return@launchSafely
+            val def = item.def ?: return@launchSafely
 
             if (item.upgradeLevel >= EquipmentDef.MAX_UPGRADE_LEVEL) {
                 notice("${def.displayName} đã cường hoá tới giới hạn.")
-                return@launch
+                return@launchSafely
             }
             val cost = def.upgradeCost(item.upgradeLevel)
             val linhThach = _uiState.value.currency?.linhThach ?: 0
             if (linhThach < cost) {
                 notice("Cường hoá cần $cost Linh Thạch, còn thiếu ${cost - linhThach}.")
-                return@launch
+                return@launchSafely
             }
 
             mapDao.addLinhThach(-cost)
@@ -751,8 +801,8 @@ class MapViewModel(
     }
 
     fun toggleEquipmentEquipped(uid: Long) {
-        viewModelScope.launch {
-            val item = mapDao.getEquipment(uid) ?: return@launch
+        launchSafely("toggleEquipmentEquipped") {
+            val item = mapDao.getEquipment(uid) ?: return@launchSafely
             if (item.equipped) {
                 mapDao.setEquipmentEquipped(uid, false)
             } else {
@@ -781,7 +831,7 @@ class MapViewModel(
             return
         }
 
-        viewModelScope.launch {
+        launchSafely("craftPill") {
             mapDao.addYeuDan(-pill.costYeuDan)
             mapDao.addLinhThach(-pill.costLinhThach)
             val current = mapDao.getPillStock(pill.name)?.count ?: 0
@@ -795,11 +845,11 @@ class MapViewModel(
      * hành động tương ứng thật sự xảy ra, nên không bao giờ mất đan mà không được gì.
      */
     fun consumePill(pill: PillDef) {
-        viewModelScope.launch {
+        launchSafely("consumePill") {
             val stock = mapDao.getPillStock(pill.name)?.count ?: 0
             if (stock <= 0) {
                 notice("Không còn ${pill.displayName} trong túi.")
-                return@launch
+                return@launchSafely
             }
             val effects = mapDao.getPillEffects() ?: PillEffectEntity()
             val alreadyActive = when (pill) {
@@ -809,7 +859,7 @@ class MapViewModel(
             }
             if (alreadyActive) {
                 notice("Dược lực ${pill.displayName} còn chưa tan, uống thêm là phí.")
-                return@launch
+                return@launchSafely
             }
 
             mapDao.upsertPillStock(PillStockEntity(pill.name, stock - 1))
@@ -827,7 +877,7 @@ class MapViewModel(
     /** CultivationViewModel gọi khi luyện công — trả hệ số EXP rồi tiêu cờ nếu có. */
     fun consumeExpBoostIfActive(): Float {
         if (!_uiState.value.pillEffects.expBoostActive) return 1f
-        viewModelScope.launch {
+        launchSafely("consumeExpBoostIfActive") {
             mapDao.getPillEffects()?.let { mapDao.upsertPillEffects(it.copy(expBoostActive = false)) }
         }
         return 1.5f
@@ -836,7 +886,7 @@ class MapViewModel(
     /** Trả true nếu Phá Cảnh Đan đang có hiệu lực, và tiêu nó. */
     fun consumeTribulationShieldIfActive(): Boolean {
         if (!_uiState.value.pillEffects.tribulationShieldActive) return false
-        viewModelScope.launch {
+        launchSafely("consumeTribulationShieldIfActive") {
             mapDao.getPillEffects()?.let {
                 mapDao.upsertPillEffects(it.copy(tribulationShieldActive = false))
             }
@@ -846,7 +896,7 @@ class MapViewModel(
 
     private fun consumeCaptureBoostIfActive(): Float {
         if (!_uiState.value.pillEffects.captureBoostActive) return 0f
-        viewModelScope.launch {
+        launchSafely("consumeCaptureBoostIfActive") {
             mapDao.getPillEffects()?.let {
                 mapDao.upsertPillEffects(it.copy(captureBoostActive = false))
             }
@@ -870,7 +920,7 @@ class MapViewModel(
                 return
             }
         }
-        viewModelScope.launch { mapDao.setPetEquipped(uid, equipped) }
+        launchSafely("togglePetEquipped") { mapDao.setPetEquipped(uid, equipped) }
     }
 
     fun dismissEquipError() {
@@ -888,7 +938,7 @@ class MapViewModel(
         val spawn = _uiState.value.nearbySpawns.firstOrNull { it.spawnId == spawnId } ?: return
         if ((_uiState.value.currency?.buaThuPhuc ?: 0) <= 0) return
         val pillBonus = consumeCaptureBoostIfActive()
-        viewModelScope.launch {
+        launchSafely("resolveCapture") {
             mapDao.addBuaThuPhuc(-1)
             val statBonus = ((perStat + lukStat) / 2f) / 100f
             val chance = (1f - spawn.monster.baseCaptureDifficulty + statBonus + pillBonus)
@@ -990,7 +1040,7 @@ class MapViewModel(
                     return
                 }
                 val pillBonus = consumeCaptureBoostIfActive()
-                viewModelScope.launch {
+                launchSafely("resolveArOutcomeCapture") {
                     mapDao.addBuaThuPhuc(-1)
                     // Nét vẽ chuẩn cộng tối đa +25% tỉ lệ thu phục, cộng thêm dược lực nếu có.
                     val chance = (session.baseSuccessChance + outcome.accuracy * 0.25f + pillBonus)
@@ -1033,7 +1083,7 @@ class MapViewModel(
 
     fun collectResourceReward(spawnId: String) {
         val spawn = _uiState.value.nearbySpawns.firstOrNull { it.spawnId == spawnId } ?: return
-        viewModelScope.launch {
+        launchSafely("collectResourceReward") {
             when (spawn.monster.rewardCurrency) {
                 CurrencyType.LINH_THACH -> mapDao.addLinhThach(spawn.monster.rewardAmount)
                 CurrencyType.YEU_DAN -> mapDao.addYeuDan(spawn.monster.rewardAmount)
@@ -1253,7 +1303,7 @@ class MapViewModel(
     fun grantBattleRewardCurrency() {
         val battle = _uiState.value.battleState ?: return
         if (battle.outcome != BattleOutcome.VICTORY) return
-        viewModelScope.launch {
+        launchSafely("grantBattleRewardCurrency") {
             mapDao.addLinhThach(battle.rewardLinhThach)
             if (battle.rewardYeuDan) mapDao.addYeuDan(1)
             ensureQuestDay()
@@ -1264,7 +1314,9 @@ class MapViewModel(
     fun dismissBattleResult() {
         val battle = _uiState.value.battleState
         if (battle?.outcome == BattleOutcome.VICTORY) {
-            viewModelScope.launch { mapDao.updateSpawnStatus(battle.spawnId, SpawnStatus.CAPTURED.name) }
+            launchSafely("dismissBattleResult") {
+                mapDao.updateSpawnStatus(battle.spawnId, SpawnStatus.CAPTURED.name)
+            }
         }
         _uiState.update { it.copy(battleState = null) }
     }

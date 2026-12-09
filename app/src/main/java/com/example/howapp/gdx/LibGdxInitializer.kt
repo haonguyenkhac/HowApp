@@ -17,6 +17,8 @@ object LibGdxInitializer {
      * kể cả trong lúc chuyển tab khi hai composable có thể tồn tại chồng nhau một khung hình.
      */
     private val activeSurfaces = AtomicInteger(0)
+    private val nextToken = java.util.concurrent.atomic.AtomicLong(1L)
+    private val activeToken = java.util.concurrent.atomic.AtomicLong(0L)
 
     fun load() {
         if (isLoaded) return
@@ -33,16 +35,28 @@ object LibGdxInitializer {
         }
     }
 
-    /** Trả về true nếu surface này được phép khởi tạo. */
-    fun claimSurface(): Boolean {
-        val claimed = activeSurfaces.compareAndSet(0, 1)
-        if (!claimed) {
+    /** Trả về token (> 0L) nếu surface này được phép khởi tạo; trả về 0L nếu đang có surface khác. */
+    fun claimSurfaceToken(): Long {
+        if (!activeSurfaces.compareAndSet(0, 1)) {
             Log.w("LibGdxInitializer", "Đã có một surface libGDX đang hoạt động, bỏ qua surface mới.")
+            return 0L
         }
-        return claimed
+        val token = nextToken.getAndIncrement()
+        activeToken.set(token)
+        return token
+    }
+
+    /** Trả về true nếu surface này được phép khởi tạo. */
+    fun claimSurface(): Boolean = claimSurfaceToken() != 0L
+
+    fun releaseSurface(token: Long) {
+        if (token != 0L && activeToken.compareAndSet(token, 0L)) {
+            activeSurfaces.set(0)
+        }
     }
 
     fun releaseSurface() {
+        activeToken.set(0L)
         activeSurfaces.set(0)
     }
 }

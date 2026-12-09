@@ -2,14 +2,17 @@ package com.example.howapp.viewmodel
 
 import android.bluetooth.BluetoothDevice
 import android.content.SharedPreferences
+import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.howapp.data.*
 import com.example.howapp.utils.CultivationUtils
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.time.LocalDateTime
@@ -139,9 +142,15 @@ class CultivationViewModel(
 
     private fun refreshEnvironmentalContext() {
         viewModelScope.launch {
-            val weather = healthManager.fetchCurrentWeather()
-            _uiState.value = _uiState.value.copy(currentWeather = weather)
-            refreshWeatherBuffs()
+            try {
+                val weather = healthManager.fetchCurrentWeather()
+                _uiState.update { it.copy(currentWeather = weather) }
+                refreshWeatherBuffs()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w("CultivationViewModel", "refreshEnvironmentalContext failed: ${e.message}")
+            }
         }
     }
 
@@ -190,12 +199,16 @@ class CultivationViewModel(
 
     private fun setupBleListeners() {
         val discoveredDevices = mutableSetOf<BluetoothDevice>()
+        val discoveredLock = Any()
         bleManager.onDeviceDiscovered = { device ->
-            discoveredDevices.add(device)
-            _uiState.value = _uiState.value.copy(discoveredDevices = discoveredDevices.toList())
+            val snapshot = synchronized(discoveredLock) {
+                discoveredDevices.add(device)
+                discoveredDevices.toList()
+            }
+            _uiState.update { it.copy(discoveredDevices = snapshot) }
         }
         bleManager.onConnectionStateChanged = { state ->
-            _uiState.value = _uiState.value.copy(connectionState = state)
+            _uiState.update { it.copy(connectionState = state) }
         }
     }
 
@@ -206,22 +219,31 @@ class CultivationViewModel(
     }
 
     private fun syncHealthConnectData() {
-        _uiState.value = _uiState.value.copy(isSyncing = true)
+        _uiState.update { it.copy(isSyncing = true) }
         viewModelScope.launch {
-            val result = healthManager.fetchHealthData()
-            val hourlySteps = healthManager.fetchHourlySteps()
-            val hourlySPO2 = healthManager.fetchHourlySPO2()
-            val hourlyStress = healthManager.fetchHourlyStress()
-            
-            if (result != null) {
-                _uiState.value = _uiState.value.copy(
-                    hourlySteps = hourlySteps,
-                    hourlySPO2 = hourlySPO2,
-                    hourlyStress = hourlyStress
-                )
-                processRpgCultivationWithHistory(hourlySteps, result)
+            try {
+                val result = healthManager.fetchHealthData()
+                val hourlySteps = healthManager.fetchHourlySteps()
+                val hourlySPO2 = healthManager.fetchHourlySPO2()
+                val hourlyStress = healthManager.fetchHourlyStress()
+
+                if (result != null) {
+                    _uiState.update {
+                        it.copy(
+                            hourlySteps = hourlySteps,
+                            hourlySPO2 = hourlySPO2,
+                            hourlyStress = hourlyStress
+                        )
+                    }
+                    processRpgCultivationWithHistory(hourlySteps, result)
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w("CultivationViewModel", "syncHealthConnectData failed: ${e.message}")
+            } finally {
+                _uiState.update { it.copy(isSyncing = false) }
             }
-            _uiState.value = _uiState.value.copy(isSyncing = false)
         }
     }
 
@@ -569,10 +591,16 @@ class CultivationViewModel(
     }
 
     private fun refreshDiagnostics() {
-        _uiState.value = _uiState.value.copy(rawHealthData = null)
+        _uiState.update { it.copy(rawHealthData = null) }
         viewModelScope.launch {
-            val result = healthManager.fetchHealthData()
-            _uiState.value = _uiState.value.copy(rawHealthData = result)
+            try {
+                val result = healthManager.fetchHealthData()
+                _uiState.update { it.copy(rawHealthData = result) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w("CultivationViewModel", "refreshDiagnostics failed: ${e.message}")
+            }
         }
     }
 
@@ -677,47 +705,58 @@ class CultivationViewModel(
     }
 
     fun updateSelectedPeriod(period: StatPeriod) {
-        _uiState.value = _uiState.value.copy(selectedPeriod = period, isStatsLoading = true)
+        _uiState.update { it.copy(selectedPeriod = period, isStatsLoading = true) }
         viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
-            val endTime = LocalDateTime.now()
-            val (startTime, slicer) = when(period) {
-                StatPeriod.DAY -> endTime.withHour(0).withMinute(0) to Period.ofDays(1)
-                StatPeriod.WEEK -> endTime.minusDays(7) to Period.ofDays(1)
-                StatPeriod.MONTH -> endTime.minusDays(30) to Period.ofDays(1)
-                StatPeriod.YEAR -> endTime.minusYears(1) to Period.ofMonths(1)
-            }
-            
-            // Lấy dữ liệu Ngày hiện tại nếu là DAY
-            if (period == StatPeriod.DAY) {
-                val hourlySteps = healthManager.fetchHourlySteps()
-                val hourlySPO2 = healthManager.fetchHourlySPO2()
-                val hourlyStress = healthManager.fetchHourlyStress()
-                
-                _uiState.value = _uiState.value.copy(
-                    hourlySteps = hourlySteps,
-                    hourlySPO2 = hourlySPO2,
-                    hourlyStress = hourlyStress,
-                    isStatsLoading = false
-                )
-            } else {
-                val steps = healthManager.fetchStepsByPeriod(startTime, endTime, slicer)
-                val hr = healthManager.fetchHeartRateByPeriod(startTime, endTime, slicer)
-                val spo2 = healthManager.fetchSPO2ByPeriod(startTime, endTime, slicer)
-                val stress = healthManager.fetchStressByPeriod(startTime, endTime, slicer)
-                val sleep = healthManager.fetchSleepByPeriod(startTime, endTime, slicer)
-                
-                // Thống kê Linh Khí: Nếu chưa có Snapshot, sẽ tự động ước tính từ Steps
-                val qi = estimateQiHistoryFromSteps(steps, period)
-                
-                _uiState.value = _uiState.value.copy(
-                    historicalSteps = steps,
-                    historicalHeartRate = hr,
-                    historicalSPO2 = spo2,
-                    historicalStress = stress,
-                    historicalSleep = sleep,
-                    historicalQi = qi,
-                    isStatsLoading = false
-                )
+            try {
+                val endTime = LocalDateTime.now()
+                val (startTime, slicer) = when (period) {
+                    StatPeriod.DAY -> endTime.withHour(0).withMinute(0) to Period.ofDays(1)
+                    StatPeriod.WEEK -> endTime.minusDays(7) to Period.ofDays(1)
+                    StatPeriod.MONTH -> endTime.minusDays(30) to Period.ofDays(1)
+                    StatPeriod.YEAR -> endTime.minusYears(1) to Period.ofMonths(1)
+                }
+
+                // Lấy dữ liệu Ngày hiện tại nếu là DAY
+                if (period == StatPeriod.DAY) {
+                    val hourlySteps = healthManager.fetchHourlySteps()
+                    val hourlySPO2 = healthManager.fetchHourlySPO2()
+                    val hourlyStress = healthManager.fetchHourlyStress()
+
+                    _uiState.update {
+                        it.copy(
+                            hourlySteps = hourlySteps,
+                            hourlySPO2 = hourlySPO2,
+                            hourlyStress = hourlyStress,
+                            isStatsLoading = false
+                        )
+                    }
+                } else {
+                    val steps = healthManager.fetchStepsByPeriod(startTime, endTime, slicer)
+                    val hr = healthManager.fetchHeartRateByPeriod(startTime, endTime, slicer)
+                    val spo2 = healthManager.fetchSPO2ByPeriod(startTime, endTime, slicer)
+                    val stress = healthManager.fetchStressByPeriod(startTime, endTime, slicer)
+                    val sleep = healthManager.fetchSleepByPeriod(startTime, endTime, slicer)
+
+                    // Thống kê Linh Khí: Nếu chưa có Snapshot, sẽ tự động ước tính từ Steps
+                    val qi = estimateQiHistoryFromSteps(steps, period)
+
+                    _uiState.update {
+                        it.copy(
+                            historicalSteps = steps,
+                            historicalHeartRate = hr,
+                            historicalSPO2 = spo2,
+                            historicalStress = stress,
+                            historicalSleep = sleep,
+                            historicalQi = qi,
+                            isStatsLoading = false
+                        )
+                    }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w("CultivationViewModel", "updateSelectedPeriod failed: ${e.message}")
+                _uiState.update { it.copy(isStatsLoading = false) }
             }
         }
     }
@@ -763,67 +802,87 @@ class CultivationViewModel(
 
     fun checkHealthPermissions() {
         viewModelScope.launch {
-            val hasPerms = healthManager.hasAllPermissions()
-            _uiState.value = _uiState.value.copy(hasHealthPermissions = hasPerms)
+            try {
+                val hasPerms = healthManager.hasAllPermissions()
+                _uiState.update { it.copy(hasHealthPermissions = hasPerms) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w("CultivationViewModel", "checkHealthPermissions failed: ${e.message}")
+            }
         }
     }
 
     fun performRebirth() {
-        _uiState.value = _uiState.value.copy(isSyncing = true)
+        _uiState.update { it.copy(isSyncing = true) }
         viewModelScope.launch {
-            val history = healthManager.fetchHistoricalSummary(30)
-            if (history != null) {
-                val calculatedExp = history.steps * 0.05f 
-                val newLevel = if (calculatedExp < 1f) 1 else (kotlin.math.sqrt(calculatedExp.toDouble())).toInt().coerceAtLeast(1)
-                val newSTR = 10f + (history.calories / 500f)
-                val newDEX = 10f + (history.steps / 2000f)
-                val newCON = 10f + (history.sleepDurationMinutes / 300f)
-                val newINT = 10f + (history.sleepDurationMinutes / 1000f)
-                val newWIS = 10f + (newLevel * 0.5f)
-                val newWIL = 12f 
-                val newLUK = 10f + (if (history.steps > 100000) 5f else 0f)
-                
-                // Tái đúc cả kho Linh Khí tích lũy dựa trên công đức cũ (Master Design 3.1)
-                val estimatedTotalQi = history.steps * 0.001f
-                val newAccQi = QiType.entries.associateWith { estimatedTotalQi / 5f }.toMutableMap()
-                newAccQi[QiType.CHAOS] = 0f
-                
-                _uiState.value = _uiState.value.copy(
-                    level = newLevel,
-                    totalExp = calculatedExp,
-                    expGoal = (newLevel * newLevel * 100f).coerceAtLeast(100f),
-                    statSTR = newSTR,
-                    statDEX = newDEX,
-                    statCON = newCON,
-                    statINT = newINT,
-                    statWIS = newWIS,
-                    statWIL = newWIL,
-                    statCHA = 10f,
-                    statLUK = newLUK,
-                    statPER = 10f,
-                    statRES = 10f,
-                    yinEnergy = 0f,
-                    yangEnergy = 0f,
-                    accumulatedQi = newAccQi,
-                    steps = history.steps,
-                    calories = history.calories,
-                    sleepMinutes = history.sleepDurationMinutes
-                )
-                
-                refreshDominantQi()
+            try {
+                val history = healthManager.fetchHistoricalSummary(30)
+                if (history != null) {
+                    val calculatedExp = history.steps * 0.05f
+                    val newLevel = if (calculatedExp < 1f) 1 else (kotlin.math.sqrt(calculatedExp.toDouble())).toInt().coerceAtLeast(1)
+                    val newSTR = 10f + (history.calories / 500f)
+                    val newDEX = 10f + (history.steps / 2000f)
+                    val newCON = 10f + (history.sleepDurationMinutes / 300f)
+                    val newINT = 10f + (history.sleepDurationMinutes / 1000f)
+                    val newWIS = 10f + (newLevel * 0.5f)
+                    val newWIL = 12f
+                    val newLUK = 10f + (if (history.steps > 100000) 5f else 0f)
 
-                val todayStr = SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()).format(Date())
-                prefs.edit().putString("LAST_SYNC_DATE", todayStr).apply()
-                (0..23).forEach { hour -> prefs.edit().remove("HOURLY_STEPS_$hour").apply() }
+                    // Tái đúc cả kho Linh Khí tích lũy dựa trên công đức cũ (Master Design 3.1)
+                    val estimatedTotalQi = history.steps * 0.001f
+                    val newAccQi = QiType.entries.associateWith { estimatedTotalQi / 5f }.toMutableMap()
+                    newAccQi[QiType.CHAOS] = 0f
 
-                saveAllDataToPrefs()
+                    _uiState.update {
+                        it.copy(
+                            level = newLevel,
+                            totalExp = calculatedExp,
+                            expGoal = (newLevel * newLevel * 100f).coerceAtLeast(100f),
+                            statSTR = newSTR,
+                            statDEX = newDEX,
+                            statCON = newCON,
+                            statINT = newINT,
+                            statWIS = newWIS,
+                            statWIL = newWIL,
+                            statCHA = 10f,
+                            statLUK = newLUK,
+                            statPER = 10f,
+                            statRES = 10f,
+                            yinEnergy = 0f,
+                            yangEnergy = 0f,
+                            accumulatedQi = newAccQi,
+                            steps = history.steps,
+                            calories = history.calories,
+                            sleepMinutes = history.sleepDurationMinutes
+                        )
+                    }
+
+                    refreshDominantQi()
+
+                    val todayStr = SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()).format(Date())
+                    prefs.edit().putString("LAST_SYNC_DATE", todayStr).apply()
+                    (0..23).forEach { hour -> prefs.edit().remove("HOURLY_STEPS_$hour").apply() }
+
+                    saveAllDataToPrefs()
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w("CultivationViewModel", "performRebirth failed: ${e.message}")
+            } finally {
+                _uiState.update { it.copy(isSyncing = false) }
             }
-            _uiState.value = _uiState.value.copy(isSyncing = false)
         }
     }
 
     fun dismissCultivationReport() {
-        _uiState.value = _uiState.value.copy(showCultivationReport = false)
+        _uiState.update { it.copy(showCultivationReport = false) }
+    }
+
+    override fun onCleared() {
+        runCatching { bleManager.disconnect() }
+        super.onCleared()
     }
 }
 

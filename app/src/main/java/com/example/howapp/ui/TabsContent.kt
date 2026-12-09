@@ -90,16 +90,19 @@ fun LinhCanShaderVisualization(
     )
 
     Canvas(modifier) {
-        val shader = RuntimeShader(QI_SHADER_SRC)
-        shader.setFloatUniform("iResolution", size.width, size.height)
-        shader.setFloatUniform("iTime", time)
-        shader.setFloatUniform("iColor", color.red, color.green, color.blue, color.alpha)
-        shader.setFloatUniform("iIntensity", intensity)
-        
-        drawRect(
-            brush = ShaderBrush(shader),
-            size = size
-        )
+        if (size.width <= 0f || size.height <= 0f) return@Canvas
+        runCatching {
+            val shader = RuntimeShader(QI_SHADER_SRC)
+            shader.setFloatUniform("iResolution", size.width, size.height)
+            shader.setFloatUniform("iTime", time)
+            shader.setFloatUniform("iColor", color.red, color.green, color.blue, color.alpha)
+            shader.setFloatUniform("iIntensity", intensity)
+
+            drawRect(
+                brush = ShaderBrush(shader),
+                size = size
+            )
+        }
     }
 }
 
@@ -270,7 +273,11 @@ fun TabTuLuyen(
 @Composable
 fun TabCanhGioi(uiState: CultivationUiState, viewModel: CultivationViewModel) {
     val level = uiState.level
-    val progress = (uiState.totalExp / uiState.expGoal).coerceIn(0f, 1f)
+    val progress = if (uiState.expGoal <= 0f || !uiState.totalExp.isFinite() || !uiState.expGoal.isFinite()) {
+        0f
+    } else {
+        (uiState.totalExp / uiState.expGoal).coerceIn(0f, 1f)
+    }
     
     val themeColor = remember(uiState.currentPath) {
         when(uiState.currentPath) {
@@ -533,7 +540,9 @@ fun TabCaiDat(uiState: CultivationUiState, viewModel: CultivationViewModel, heal
                     var showLinkDialog by remember { mutableStateOf(false) }
 
                     SettingItemClickable(Icons.Default.Person, "Tên Đạo Hữu", uiState.userName) { showNameDialog = true }
-                    SettingItemClickable(Icons.Default.Image, "Avatar từ máy", "Đổi ảnh đại diện") { launcher.launch("image/*") }
+                    SettingItemClickable(Icons.Default.Image, "Avatar từ máy", "Đổi ảnh đại diện") {
+                        runCatching { launcher.launch("image/*") }
+                    }
                     SettingItemClickable(Icons.Default.Link, "Avatar từ link", "Dán URL ảnh/GIF") { showLinkDialog = true }
                     SettingItem(Icons.Default.History, "Nhật ký tu luyện", "Xem lịch sử")
 
@@ -571,7 +580,7 @@ fun TabCaiDat(uiState: CultivationUiState, viewModel: CultivationViewModel, heal
                         if (!uiState.hasHealthPermissions) {
                             Spacer(Modifier.height(8.dp))
                             Button(
-                                onClick = { permissionLauncher.launch(viewModel.healthManager.healthPermissions) },
+                                onClick = { runCatching { permissionLauncher.launch(viewModel.healthManager.healthPermissions) } },
                                 modifier = Modifier.fillMaxWidth(),
                                 colors = ButtonDefaults.buttonColors(containerColor = RedBlood.copy(0.2f)),
                                 border = BorderStroke(1.dp, RedBlood)

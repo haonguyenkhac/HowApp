@@ -26,19 +26,33 @@ import com.example.howapp.gdx.LibGdxInitializer
 class GdxHostFragment : AndroidFragmentApplication() {
     var gdxListener: ApplicationListener? = null
     var gdxConfig: AndroidApplicationConfiguration? = null
+    private var hasInitializedSurface = false
 
     override fun onCreateView(
         inflater: LayoutInflater,
         container: ViewGroup?,
         savedInstanceState: Bundle?
-    ): View? {
-        val l = gdxListener ?: return null
+    ): View {
+        val l = gdxListener
+        if (l == null) {
+            hasInitializedSurface = false
+            return View(inflater.context)
+        }
         val c = gdxConfig ?: AndroidApplicationConfiguration()
-        return initializeForView(l, c)
+        return try {
+            val view = initializeForView(l, c)
+            hasInitializedSurface = view != null
+            view ?: View(inflater.context)
+        } catch (t: Throwable) {
+            Log.e("GdxHostFragment", "Failed to initialize LibGDX view", t)
+            hasInitializedSurface = false
+            View(inflater.context)
+        }
     }
 
     override fun createFiles(): com.badlogic.gdx.backends.android.AndroidFiles {
-        val ctx = (context as? ContextWrapper) ?: ContextWrapper(requireContext())
+        val baseCtx = context ?: activity
+        val ctx = (baseCtx as? ContextWrapper) ?: ContextWrapper(baseCtx)
         return com.badlogic.gdx.backends.android.DefaultAndroidFiles(ctx.assets, ctx, true)
     }
 
@@ -78,6 +92,15 @@ class GdxHostFragment : AndroidFragmentApplication() {
     }
 
     private fun runWithPauseUnblocker(block: () -> Unit) {
+        if (!hasInitializedSurface) {
+            try {
+                block()
+            } catch (t: Throwable) {
+                Log.w("GdxHostFragment", "Error executing uninitialized lifecycle block", t)
+            }
+            return
+        }
+
         val active = java.util.concurrent.atomic.AtomicBoolean(true)
         val unblocker = Thread {
             var attempts = 0
@@ -105,6 +128,22 @@ class GdxHostFragment : AndroidFragmentApplication() {
         }
     }
 
+    override fun onResume() {
+        if (!hasInitializedSurface) {
+            try {
+                super.onResume()
+            } catch (t: Throwable) {
+                Log.w("GdxHostFragment", "Skipping onResume on uninitialized GdxHostFragment", t)
+            }
+            return
+        }
+        try {
+            super.onResume()
+        } catch (t: Throwable) {
+            Log.w("GdxHostFragment", "Error in onResume", t)
+        }
+    }
+
     override fun onPause() {
         runWithPauseUnblocker { super.onPause() }
     }
@@ -115,10 +154,12 @@ class GdxHostFragment : AndroidFragmentApplication() {
 
     override fun onDestroyView() {
         runWithPauseUnblocker { super.onDestroyView() }
+        hasInitializedSurface = false
     }
 
     override fun onDestroy() {
         runWithPauseUnblocker { super.onDestroy() }
+        hasInitializedSurface = false
     }
 }
 
@@ -154,17 +195,20 @@ fun GdxComposeView(
     }
 
     // Chỉ một surface libGDX được sống tại một thời điểm (xem LibGdxInitializer).
-    val claimed = remember { LibGdxInitializer.claimSurface() }
-    DisposableEffect(Unit) {
-        onDispose { if (claimed) LibGdxInitializer.releaseSurface() }
+    val surfaceToken = remember { LibGdxInitializer.claimSurfaceToken() }
+    if (surfaceToken == 0L) {
+        DisposableEffect(Unit) { onDispose {} }
+        return
     }
-    if (!claimed) return
 
     val hostContext = LocalContext.current
     val fragmentActivity = remember(hostContext) { hostContext.findFragmentActivity() }
 
     if (fragmentActivity == null) {
         Log.e("GdxComposeView", "Host context is not a FragmentActivity, cannot initialize GDX view.")
+        DisposableEffect(Unit) {
+            onDispose { LibGdxInitializer.releaseSurface(surfaceToken) }
+        }
         return
     }
 
@@ -187,7 +231,9 @@ fun GdxComposeView(
     )
 
     DisposableEffect(fragmentActivity, listener, containerView) {
-        val container = containerView ?: return@DisposableEffect onDispose {}
+        val container = containerView ?: return@DisposableEffect onDispose {
+            LibGdxInitializer.releaseSurface(surfaceToken)
+        }
         val fragmentManager = fragmentActivity.supportFragmentManager
         val fragment = GdxHostFragment().apply {
             this.gdxListener = listener
@@ -195,11 +241,9 @@ fun GdxComposeView(
         }
         var disposed = false
 
-        // Trì hoãn gắn Fragment chứa GLSurfaceView sang frame tiếp theo sau khi window sync
-        // ban đầu hoàn tất, tránh lỗi SurfaceSyncGroup timeout 1000ms khi khởi động Activity.
-        container.post {
+        val attachRunnable = Runnable {
             if (disposed || !container.isAttachedToWindow || fragmentManager.isDestroyed || fragmentManager.isStateSaved) {
-                return@post
+                return@Runnable
             }
             try {
                 fragmentManager.beginTransaction()
@@ -210,17 +254,26 @@ fun GdxComposeView(
             }
         }
 
+        // Trì hoãn gắn Fragment chứa GLSurfaceView sang frame tiếp theo sau khi window sync
+        // ban đầu hoàn tất, tránh lỗi SurfaceSyncGroup timeout 1000ms khi khởi động Activity.
+        container.post(attachRunnable)
+
         onDispose {
             disposed = true
+            container.removeCallbacks(attachRunnable)
             if (fragment.isAdded && !fragmentManager.isDestroyed) {
                 try {
-                    fragmentManager.beginTransaction()
-                        .remove(fragment)
-                        .commitAllowingStateLoss()
+                    val tx = fragmentManager.beginTransaction().remove(fragment)
+                    if (!fragmentManager.isStateSaved) {
+                        tx.commitNowAllowingStateLoss()
+                    } else {
+                        tx.commitAllowingStateLoss()
+                    }
                 } catch (t: Throwable) {
-                    Log.w("GdxComposeView", "Error removing GdxHostFragment", t)
+                    Log.w("GdxHostFragment", "Error removing GdxHostFragment", t)
                 }
             }
+            LibGdxInitializer.releaseSurface(surfaceToken)
         }
     }
 }

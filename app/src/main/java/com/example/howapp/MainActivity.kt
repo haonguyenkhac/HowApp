@@ -59,6 +59,18 @@ class MainActivity : FragmentActivity(), AndroidFragmentApplication.Callbacks {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
+        // Nếu Activity được tạo lại từ state cũ, gỡ các GdxHostFragment mồ côi chưa có listener.
+        if (savedInstanceState != null) {
+            val staleFragments = supportFragmentManager.fragments.filterIsInstance<com.example.howapp.ui.GdxHostFragment>()
+            if (staleFragments.isNotEmpty() && !supportFragmentManager.isStateSaved) {
+                runCatching {
+                    val tx = supportFragmentManager.beginTransaction()
+                    staleFragments.forEach { tx.remove(it) }
+                    tx.commitNowAllowingStateLoss()
+                }
+            }
+        }
+
         LibGdxInitializer.load()
         WindowCompat.setDecorFitsSystemWindows(window, false)
         window.decorView.post {
@@ -68,13 +80,14 @@ class MainActivity : FragmentActivity(), AndroidFragmentApplication.Callbacks {
             }
         }
 
-        healthConnectStatus = HealthConnectClient.getSdkStatus(this)
+        healthConnectStatus = runCatching { HealthConnectClient.getSdkStatus(this) }
+            .getOrDefault(HealthConnectClient.SDK_UNAVAILABLE)
         val healthConnectClient = if (healthConnectStatus == HealthConnectClient.SDK_AVAILABLE) {
-            HealthConnectClient.getOrCreate(this)
+            runCatching { HealthConnectClient.getOrCreate(this) }.getOrNull()
         } else null
 
-        val bluetoothManager = getSystemService(Context.BLUETOOTH_SERVICE) as BluetoothManager
-        val bluetoothAdapter = bluetoothManager.adapter
+        val bluetoothManager = getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager
+        val bluetoothAdapter = bluetoothManager?.adapter
 
         val sharedPrefs = getSharedPreferences("CultivationPrefs", Context.MODE_PRIVATE)
         val healthManager = HealthManager(healthConnectClient)
@@ -134,7 +147,7 @@ class MainActivity : FragmentActivity(), AndroidFragmentApplication.Callbacks {
 
     private fun requestIgnoreBatteryOptimizations() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-            val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
+            val pm = getSystemService(Context.POWER_SERVICE) as? PowerManager ?: return
             if (!pm.isIgnoringBatteryOptimizations(packageName)) {
                 try {
                     startActivity(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS).apply {

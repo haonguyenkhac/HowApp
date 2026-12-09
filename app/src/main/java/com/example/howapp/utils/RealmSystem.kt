@@ -23,8 +23,9 @@ object RealmSystem {
      * Lấy tên đầy đủ của cảnh giới dựa trên level (vô hạn)
      */
     fun getFullRealmName(level: Int): String {
-        val majorIndex = (level / 10)
-        val minorIndex = (level % 10)
+        val safeLevel = level.coerceAtLeast(0)
+        val majorIndex = (safeLevel / 10)
+        val minorIndex = (safeLevel % 10)
 
         val majorName = if (majorIndex < majorRealms.size) {
             majorRealms[majorIndex]

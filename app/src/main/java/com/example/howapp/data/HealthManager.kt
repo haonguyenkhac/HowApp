@@ -42,8 +42,13 @@ class HealthManager(val healthConnectClient: HealthConnectClient?) {
 
     suspend fun hasAllPermissions(): Boolean {
         if (healthConnectClient == null) return false
-        val granted = healthConnectClient.permissionController.getGrantedPermissions()
-        return granted.containsAll(healthPermissions)
+        return try {
+            val granted = healthConnectClient.permissionController.getGrantedPermissions()
+            granted.containsAll(healthPermissions)
+        } catch (e: Exception) {
+            Log.w("HealthManager", "Error checking Health Connect permissions: ${e.message}")
+            false
+        }
     }
 
     suspend fun fetchHealthData(): HealthDataResult? {
@@ -138,12 +143,12 @@ class HealthManager(val healthConnectClient: HealthConnectClient?) {
                 sleepResponse.records.forEach { session ->
                     if (session.stages.isNotEmpty()) {
                         session.stages.forEach { stage ->
-                            val duration = Duration.between(stage.startTime, stage.endTime).toMinutes().toInt()
-                            sleepStages.add(SleepStageData(stage.stage, duration))
+                            val duration = Duration.between(stage.startTime, stage.endTime).toMinutes().toInt().coerceAtLeast(0)
+                            if (duration > 0) sleepStages.add(SleepStageData(stage.stage, duration))
                         }
                     } else {
-                        val duration = Duration.between(session.startTime, session.endTime).toMinutes().toInt()
-                        sleepStages.add(SleepStageData(SleepSessionRecord.STAGE_TYPE_SLEEPING, duration))
+                        val duration = Duration.between(session.startTime, session.endTime).toMinutes().toInt().coerceAtLeast(0)
+                        if (duration > 0) sleepStages.add(SleepStageData(SleepSessionRecord.STAGE_TYPE_SLEEPING, duration))
                     }
                 }
             }
@@ -369,6 +374,7 @@ class HealthManager(val healthConnectClient: HealthConnectClient?) {
 
     private suspend fun fetchRealWeather() {
         withContext(Dispatchers.IO) {
+            var connection: java.net.HttpURLConnection? = null
             try {
                 // Thiên thời phải khớp với chỗ Đạo Hữu đang đứng, nên ưu tiên GPS thật;
                 // timezone=auto để chỉ số giờ trong mảng "hourly" trùng với giờ địa phương.
@@ -379,17 +385,19 @@ class HealthManager(val healthConnectClient: HealthConnectClient?) {
                         "&hourly=temperature_2m,precipitation_probability,weathercode,windspeed_10m" +
                         "&timezone=auto"
                 val url = java.net.URL(urlStr)
-                val connection = url.openConnection() as java.net.HttpURLConnection
+                connection = url.openConnection() as java.net.HttpURLConnection
                 connection.requestMethod = "GET"
                 connection.connectTimeout = 5000
                 connection.readTimeout = 5000
 
                 if (connection.responseCode == 200) {
-                    val text = connection.inputStream.bufferedReader().readText()
+                    val text = connection.inputStream.bufferedReader().use { it.readText() }
                     parseWeatherJson(text)
                 }
             } catch (e: Exception) {
                 Log.e("HealthManager", "Weather API Error: ${e.message}")
+            } finally {
+                runCatching { connection?.disconnect() }
             }
         }
     }

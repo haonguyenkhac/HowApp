@@ -9,11 +9,15 @@ import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.content.pm.ServiceInfo
 import android.location.Location
 import android.os.Build
 import android.os.IBinder
+import android.util.Log
 import androidx.core.app.ActivityCompat
 import androidx.core.app.NotificationCompat
+import androidx.core.app.ServiceCompat
+import androidx.core.content.ContextCompat
 import com.example.howapp.MainActivity
 import com.google.android.gms.location.FusedLocationProviderClient
 import com.google.android.gms.location.LocationCallback
@@ -60,22 +64,46 @@ class LocationTrackingService : Service() {
         private val _trackingMode = MutableStateFlow(TrackingMode.ECO)
         val trackingMode: StateFlow<TrackingMode> = _trackingMode.asStateFlow()
 
+        private fun hasLocationPermission(context: Context): Boolean {
+            return ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) ==
+                PackageManager.PERMISSION_GRANTED ||
+                ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_COARSE_LOCATION) ==
+                PackageManager.PERMISSION_GRANTED
+        }
+
         fun start(context: Context) {
+            if (!hasLocationPermission(context)) return
             val intent = Intent(context, LocationTrackingService::class.java).setAction(ACTION_START)
-            context.startForegroundService(intent)
+            try {
+                ContextCompat.startForegroundService(context, intent)
+            } catch (e: Exception) {
+                Log.w("LocationTrackingService", "Cannot start foreground location service: ${e.message}")
+            }
         }
 
         fun stop(context: Context) {
-            context.startService(Intent(context, LocationTrackingService::class.java).setAction(ACTION_STOP))
+            try {
+                context.stopService(Intent(context, LocationTrackingService::class.java))
+            } catch (e: Exception) {
+                Log.w("LocationTrackingService", "Cannot stop location service: ${e.message}")
+            }
         }
 
         /** Gọi khi màn hình bản đồ mở (PRECISE) hoặc đóng (ECO). */
         fun setMode(context: Context, mode: TrackingMode) {
             if (_trackingMode.value == mode) return
+            if (!hasLocationPermission(context)) {
+                stop(context)
+                return
+            }
             val intent = Intent(context, LocationTrackingService::class.java)
                 .setAction(ACTION_SET_MODE)
                 .putExtra(EXTRA_MODE, mode.name)
-            context.startForegroundService(intent)
+            try {
+                ContextCompat.startForegroundService(context, intent)
+            } catch (e: Exception) {
+                Log.w("LocationTrackingService", "Cannot update location service mode: ${e.message}")
+            }
         }
     }
 
@@ -89,31 +117,42 @@ class LocationTrackingService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        when (intent?.action) {
+        return when (intent?.action) {
             ACTION_STOP -> {
                 stopTracking()
                 stopSelf()
+                START_NOT_STICKY
             }
             ACTION_SET_MODE -> {
                 val mode = intent.getStringExtra(EXTRA_MODE)
                     ?.let { runCatching { TrackingMode.valueOf(it) }.getOrNull() }
                     ?: TrackingMode.ECO
                 _trackingMode.value = mode
-                startTracking()
+                if (startTracking()) START_STICKY else START_NOT_STICKY
             }
-            else -> startTracking()
+            else -> if (startTracking()) START_STICKY else START_NOT_STICKY
         }
-        return START_STICKY
     }
 
-    private fun startTracking() {
-        startForeground(NOTIFICATION_ID, buildNotification())
-
-        if (ActivityCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION)
-            != PackageManager.PERMISSION_GRANTED
-        ) {
+    private fun startTracking(): Boolean {
+        val hasFine = ActivityCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION) ==
+            PackageManager.PERMISSION_GRANTED
+        val hasCoarse = ActivityCompat.checkSelfPermission(this, Manifest.permission.ACCESS_COARSE_LOCATION) ==
+            PackageManager.PERMISSION_GRANTED
+        if (!hasFine && !hasCoarse) {
             stopSelf()
-            return
+            return false
+        }
+
+        val fgType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION
+        } else 0
+        try {
+            ServiceCompat.startForeground(this, NOTIFICATION_ID, buildNotification(), fgType)
+        } catch (e: Exception) {
+            Log.w("LocationTrackingService", "startForeground failed: ${e.message}")
+            stopSelf()
+            return false
         }
 
         // Đăng ký lại từ đầu để đổi chế độ có hiệu lực ngay.
@@ -139,11 +178,22 @@ class LocationTrackingService : Service() {
             }
         }
         callback = locationCallback
-        fusedClient.requestLocationUpdates(request, locationCallback, mainLooper)
+        try {
+            fusedClient.requestLocationUpdates(request, locationCallback, mainLooper)
+        } catch (e: SecurityException) {
+            Log.w("LocationTrackingService", "Missing permission for requestLocationUpdates", e)
+            stopSelf()
+            return false
+        } catch (e: Exception) {
+            Log.w("LocationTrackingService", "Failed requestLocationUpdates: ${e.message}")
+        }
+        return true
     }
 
     private fun stopTracking() {
-        callback?.let { fusedClient.removeLocationUpdates(it) }
+        callback?.let { cb ->
+            runCatching { fusedClient.removeLocationUpdates(cb) }
+        }
         callback = null
     }
 
@@ -162,7 +212,7 @@ class LocationTrackingService : Service() {
                 NotificationManager.IMPORTANCE_LOW
             )
             val manager = getSystemService(NotificationManager::class.java)
-            manager.createNotificationChannel(channel)
+            manager?.createNotificationChannel(channel)
         }
     }
 

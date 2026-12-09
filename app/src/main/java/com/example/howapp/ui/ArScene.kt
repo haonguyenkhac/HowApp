@@ -24,9 +24,10 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.input.pointer.pointerInput
+import android.view.Surface
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalLifecycleOwner
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -103,7 +104,7 @@ fun rememberArOrientation(): ArOrientationState {
     // thiếu bước này thì cầm ngang máy sẽ ra azimuth/pitch sai hoàn toàn.
     val configuration = LocalConfiguration.current
     val displayRotation = remember(configuration) {
-        ContextCompat.getDisplayOrDefault(context).rotation
+        runCatching { ContextCompat.getDisplayOrDefault(context).rotation }.getOrDefault(Surface.ROTATION_0)
     }
 
     DisposableEffect(displayRotation) {
@@ -174,10 +175,13 @@ fun ArCameraLayer(modifier: Modifier = Modifier) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     var cameraProvider by remember { mutableStateOf<ProcessCameraProvider?>(null) }
+    var disposed by remember { mutableStateOf(false) }
 
-    DisposableEffect(Unit) {
+    DisposableEffect(lifecycleOwner) {
+        disposed = false
         onDispose {
-            cameraProvider?.unbindAll()
+            disposed = true
+            runCatching { cameraProvider?.unbindAll() }
             cameraProvider = null
         }
     }
@@ -187,7 +191,13 @@ fun ArCameraLayer(modifier: Modifier = Modifier) {
         factory = { ctx ->
             PreviewView(ctx).apply {
                 scaleType = PreviewView.ScaleType.FILL_CENTER
-                bindPreview(ctx, this, lifecycleOwner) { cameraProvider = it }
+                bindPreview(ctx, this, lifecycleOwner, isDisposed = { disposed }) { provider ->
+                    if (!disposed) {
+                        cameraProvider = provider
+                    } else {
+                        runCatching { provider.unbindAll() }
+                    }
+                }
             }
         }
     )
@@ -197,12 +207,18 @@ private fun bindPreview(
     context: Context,
     previewView: PreviewView,
     lifecycleOwner: androidx.lifecycle.LifecycleOwner,
+    isDisposed: () -> Boolean,
     onBound: (ProcessCameraProvider) -> Unit
 ) {
+    if (ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
+        return
+    }
     val providerFuture = ProcessCameraProvider.getInstance(context)
     providerFuture.addListener({
         runCatching {
             val provider = providerFuture.get()
+            if (isDisposed()) return@runCatching
+            if (!provider.hasCamera(CameraSelector.DEFAULT_BACK_CAMERA)) return@runCatching
             val preview = Preview.Builder().build().also {
                 it.surfaceProvider = previewView.surfaceProvider
             }
@@ -244,7 +260,7 @@ fun ArCameraPermissionGate(onDismiss: () -> Unit, content: @Composable () -> Uni
             )
             Spacer(Modifier.height(24.dp))
             Button(
-                onClick = { launcher.launch(Manifest.permission.CAMERA) },
+                onClick = { runCatching { launcher.launch(Manifest.permission.CAMERA) } },
                 modifier = Modifier.fillMaxWidth(),
                 colors = ButtonDefaults.buttonColors(containerColor = GoldTien)
             ) {

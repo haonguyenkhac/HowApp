@@ -10,6 +10,9 @@ import android.graphics.RadialGradient
 import android.graphics.RectF
 import android.graphics.Shader
 import android.graphics.drawable.BitmapDrawable
+import android.util.LruCache
+
+private val markerBitmapCache = LruCache<String, Bitmap>(64)
 
 /**
  * Marker có chiều sâu giả: badge được **nâng cao khỏi mặt đất** và có bóng đổ hình bầu dục
@@ -26,10 +29,14 @@ fun emojiMarkerIcon(
     sizeDp: Int = 52
 ): BitmapDrawable {
     val density = context.resources.displayMetrics.density
+    val cacheKey = "emoji:$emoji:$badgeColorArgb:$sizeDp:$density"
+    markerBitmapCache.get(cacheKey)?.takeIf { !it.isRecycled }?.let { cached ->
+        return BitmapDrawable(context.resources, cached)
+    }
     val width = sizeDp * density
     // Cao hơn rộng để có chỗ cho phần nâng lên và bóng đổ.
     val height = width * 1.36f
-    val bitmap = Bitmap.createBitmap(width.toInt(), height.toInt(), Bitmap.Config.ARGB_8888)
+    val bitmap = Bitmap.createBitmap(width.toInt().coerceAtLeast(1), height.toInt().coerceAtLeast(1), Bitmap.Config.ARGB_8888)
     val canvas = Canvas(bitmap)
 
     val cx = width / 2f
@@ -107,6 +114,7 @@ fun emojiMarkerIcon(
     val textY = badgeCy - (textPaint.descent() + textPaint.ascent()) / 2f
     canvas.drawText(emoji, cx, textY, textPaint)
 
+    markerBitmapCache.put(cacheKey, bitmap)
     return BitmapDrawable(context.resources, bitmap)
 }
 
@@ -122,9 +130,13 @@ fun linhDiaMarkerIcon(
     sizeDp: Int = 44
 ): BitmapDrawable {
     val density = context.resources.displayMetrics.density
+    val cacheKey = "linhdia:$emoji:$accentArgb:$sizeDp:$density"
+    markerBitmapCache.get(cacheKey)?.takeIf { !it.isRecycled }?.let { cached ->
+        return BitmapDrawable(context.resources, cached)
+    }
     val width = sizeDp * density
     val height = width * 1.5f
-    val bitmap = Bitmap.createBitmap(width.toInt(), height.toInt(), Bitmap.Config.ARGB_8888)
+    val bitmap = Bitmap.createBitmap(width.toInt().coerceAtLeast(1), height.toInt().coerceAtLeast(1), Bitmap.Config.ARGB_8888)
     val canvas = Canvas(bitmap)
     val cx = width / 2f
     val groundY = height - 4f * density
@@ -172,6 +184,7 @@ fun linhDiaMarkerIcon(
     })
     canvas.drawText(emoji, cx, glyphY, glyphPaint)
 
+    markerBitmapCache.put(cacheKey, bitmap)
     return BitmapDrawable(context.resources, bitmap)
 }
 
@@ -187,7 +200,7 @@ fun playerMarkerIcon(
 ): BitmapDrawable {
     val density = context.resources.displayMetrics.density
     val size = sizeDp * density
-    val bitmap = Bitmap.createBitmap(size.toInt(), size.toInt(), Bitmap.Config.ARGB_8888)
+    val bitmap = Bitmap.createBitmap(size.toInt().coerceAtLeast(1), size.toInt().coerceAtLeast(1), Bitmap.Config.ARGB_8888)
     val canvas = Canvas(bitmap)
     val cx = size / 2f
     val cy = size / 2f

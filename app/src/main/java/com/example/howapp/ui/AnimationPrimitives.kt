@@ -191,8 +191,9 @@ fun rememberBumpScale(trigger: Any?, magnitude: Float = 1.18f): Float {
     return scale.value
 }
 
-/** Làm tròn an toàn cho các giá trị hiển thị, tránh "-0". */
+/** Làm tròn an toàn cho các giá trị hiển thị, tránh "-0" và NaN. */
 fun Float.displayRound(): Int {
+    if (!this.isFinite()) return 0
     val rounded = this.roundToInt()
     return if (rounded == 0 && abs(this) < 0.5f) 0 else rounded
 }

@@ -17,10 +17,11 @@ import java.net.URLEncoder
 object GeocodingService {
 
     suspend fun search(query: String, userAgent: String): GeoPoint? = withContext(Dispatchers.IO) {
+        var connection: HttpURLConnection? = null
         try {
             val encoded = URLEncoder.encode(query, "UTF-8")
             val url = URL("https://nominatim.openstreetmap.org/search?q=$encoded&format=json&limit=1")
-            val connection = url.openConnection() as HttpURLConnection
+            connection = url.openConnection() as HttpURLConnection
             connection.requestMethod = "GET"
             connection.connectTimeout = 8000
             connection.readTimeout = 8000
@@ -28,15 +29,20 @@ object GeocodingService {
             connection.setRequestProperty("User-Agent", userAgent)
 
             if (connection.responseCode != 200) return@withContext null
-            val text = connection.inputStream.bufferedReader().readText()
+            val text = connection.inputStream.bufferedReader().use { it.readText() }
             val results = JSONArray(text)
             if (results.length() == 0) return@withContext null
 
             val first = results.getJSONObject(0)
-            GeoPoint(first.getString("lat").toDouble(), first.getString("lon").toDouble())
+            val lat = first.getString("lat").toDouble()
+            val lon = first.getString("lon").toDouble()
+            if (!lat.isFinite() || !lon.isFinite()) return@withContext null
+            GeoPoint(lat, lon)
         } catch (e: Exception) {
             Log.e("GeocodingService", "Nominatim search error: ${e.message}")
             null
+        } finally {
+            runCatching { connection?.disconnect() }
         }
     }
 }

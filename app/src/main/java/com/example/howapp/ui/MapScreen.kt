@@ -69,6 +69,7 @@ import com.example.howapp.viewmodel.SpawnUiModel
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import org.osmdroid.events.MapListener
 import org.osmdroid.events.ScrollEvent
 import org.osmdroid.events.ZoomEvent
@@ -109,7 +110,7 @@ private class SmoothPositionTracker {
 
     /** Tiến một frame về phía [target]; trả về true nếu vị trí hiển thị đã đổi. */
     fun step(target: GeoPoint?): Boolean {
-        if (target == null) return false
+        if (target == null || !target.latitude.isFinite() || !target.longitude.isFinite()) return false
         val current = displayed
         if (current == null) {
             displayed = target
@@ -208,33 +209,36 @@ fun MapScreen(mapViewModel: MapViewModel, stats: PlayerBattleStats) {
     val heading by rememberUpdatedState(orientation.azimuthDeg)
     val hasHeading by rememberUpdatedState(orientation.hasReading)
 
-    // Nội suy vị trí + xung radar ở ~60fps, không đi qua recomposition.
-    LaunchedEffect(Unit) {
-        while (true) {
-            tracker.step(targetLocation)
-            pulseOverlay.phase = (pulseOverlay.phase + 0.012f) % 1f
-            pulseOverlay.center = tracker.displayed
-            pulseOverlay.accuracyMeters = accuracyMeters
+    // Nội suy vị trí + xung radar ở ~60fps khi màn hình đang hoạt động và đang dùng bản đồ 2D.
+    LaunchedEffect(lifecycleOwner, mapUiState.map3dEnabled) {
+        if (mapUiState.map3dEnabled) return@LaunchedEffect
+        lifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            while (true) {
+                tracker.step(targetLocation)
+                pulseOverlay.phase = (pulseOverlay.phase + 0.012f) % 1f
+                pulseOverlay.center = tracker.displayed
+                pulseOverlay.accuracyMeters = accuracyMeters
 
-            tracker.displayed?.let { shown ->
-                playerMarkerRef.value?.position = shown
-                if (followMode) mapViewRef?.controller?.setCenter(shown)
-            }
-
-            // Bản đồ quay theo hướng đang nhìn chỉ khi đang bám theo Đạo Hữu. Lúc người chơi
-            // tự kéo bản đồ đi xem chỗ khác thì giữ hướng Bắc, nếu không sẽ chóng mặt.
-            mapViewRef?.let { map ->
-                if (followMode && hasHeading) {
-                    map.mapOrientation = -heading
-                    // Marker quay ngược lại để nêm chỉ hướng luôn trỏ đúng phía đang nhìn.
-                    playerMarkerRef.value?.rotation = heading
-                } else if (map.mapOrientation != 0f) {
-                    map.mapOrientation = 0f
-                    playerMarkerRef.value?.rotation = 0f
+                tracker.displayed?.let { shown ->
+                    playerMarkerRef.value?.position = shown
+                    if (followMode) mapViewRef?.controller?.setCenter(shown)
                 }
-                map.invalidate()
+
+                // Bản đồ quay theo hướng đang nhìn chỉ khi đang bám theo Đạo Hữu. Lúc người chơi
+                // tự kéo bản đồ đi xem chỗ khác thì giữ hướng Bắc, nếu không sẽ chóng mặt.
+                mapViewRef?.let { map ->
+                    if (followMode && hasHeading && heading.isFinite()) {
+                        map.mapOrientation = -heading
+                        // Marker quay ngược lại để nêm chỉ hướng luôn trỏ đúng phía đang nhìn.
+                        playerMarkerRef.value?.rotation = heading
+                    } else if (map.mapOrientation != 0f) {
+                        map.mapOrientation = 0f
+                        playerMarkerRef.value?.rotation = 0f
+                    }
+                    map.invalidate()
+                }
+                delay(16)
             }
-            delay(16)
         }
     }
 
@@ -377,16 +381,19 @@ fun MapScreen(mapViewModel: MapViewModel, stats: PlayerBattleStats) {
                 }
             },
             onRelease = { mapView ->
-                val currentCenter = mapView.mapCenter?.let { GeoPoint(it.latitude, it.longitude) }
-                if (currentCenter != null) {
-                    mapViewModel.updateCameraPosition(currentCenter, mapView.zoomLevelDouble)
+                runCatching {
+                    val currentCenter = mapView.mapCenter?.let { GeoPoint(it.latitude, it.longitude) }
+                    if (currentCenter != null) {
+                        mapViewModel.updateCameraPosition(currentCenter, mapView.zoomLevelDouble)
+                    }
                 }
                 spawnMarkers.clear()
                 playerMarkerRef.value = null
                 mapViewRef = null
                 mapView.setOnTouchListener(null)
-                mapView.onPause()
-                mapView.onDetach()
+                runCatching { mapView.overlays.clear() }
+                runCatching { mapView.onPause() }
+                runCatching { mapView.onDetach() }
             }
         )
 

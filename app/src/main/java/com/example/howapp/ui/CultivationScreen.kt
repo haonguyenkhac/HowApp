@@ -209,12 +209,12 @@ fun CultivationScreen(viewModel: CultivationViewModel, mapViewModel: MapViewMode
             )
         }
 
-        if (mapUiState.equipError != null) {
+        mapUiState.equipError?.let { equipErr ->
             AlertDialog(
                 onDismissRequest = { mapViewModel.dismissEquipError() },
                 confirmButton = { TextButton(onClick = { mapViewModel.dismissEquipError() }) { Text("ĐÃ HIỂU") } },
                 title = { Text("Ngự Thú Có Hạn") },
-                text = { Text(mapUiState.equipError!!) }
+                text = { Text(equipErr) }
             )
         }
 
@@ -226,12 +226,12 @@ fun CultivationScreen(viewModel: CultivationViewModel, mapViewModel: MapViewMode
             )
         }
 
-        if (uiState.syncMessage != null) {
+        uiState.syncMessage?.let { syncMsg ->
             AlertDialog(
                 onDismissRequest = { viewModel.dismissSyncMessage() },
                 confirmButton = { TextButton(onClick = { viewModel.dismissSyncMessage() }) { Text("XÁC NHẬN") } },
                 title = { Text("Thông báo") },
-                text = { Text(uiState.syncMessage!!) }
+                text = { Text(syncMsg) }
             )
         }
 
@@ -242,10 +242,10 @@ fun CultivationScreen(viewModel: CultivationViewModel, mapViewModel: MapViewMode
                 title = { Text("Kính Chiếu Yêu (Raw Data)") },
                 text = {
                     Column(Modifier.verticalScroll(rememberScrollState())) {
-                        if (uiState.rawHealthData == null) {
+                        val data = uiState.rawHealthData
+                        if (data == null) {
                             CircularProgressIndicator()
                         } else {
-                            val data = uiState.rawHealthData!!
                             Text("Steps: ${data.steps}", fontSize = 12.sp)
                             Text("HR: ${data.heartRate} (Max: ${data.heartRateMax}, Min: ${data.heartRateMin})", fontSize = 12.sp)
                             Text("Calories: ${data.calories}", fontSize = 12.sp)
@@ -495,11 +495,13 @@ fun HealthConnectStatusSection(status: Int) {
                         val intent = Intent(Intent.ACTION_VIEW).apply {
                             data = Uri.parse("healthconnect://onboarding")
                         }
-                        try { context.startActivity(intent) } catch (e: Exception) {
+                        try {
+                            context.startActivity(intent)
+                        } catch (_: Exception) {
                             val marketIntent = Intent(Intent.ACTION_VIEW).apply {
                                 data = Uri.parse("market://details?id=com.google.android.apps.healthdata")
                             }
-                            context.startActivity(marketIntent)
+                            runCatching { context.startActivity(marketIntent) }
                         }
                     },
                     modifier = Modifier.padding(top = 8.dp),

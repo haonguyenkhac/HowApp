@@ -22,12 +22,16 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -38,7 +42,18 @@ import com.example.howapp.viewmodel.MapViewModel
 @Composable
 fun LocationPermissionGate(mapViewModel: MapViewModel, content: @Composable () -> Unit) {
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     val mapUiState by mapViewModel.uiState.collectAsState()
+
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                mapViewModel.refreshPermissionState()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
 
     val fineLocationLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
@@ -64,7 +79,7 @@ fun LocationPermissionGate(mapViewModel: MapViewModel, content: @Composable () -
                         Manifest.permission.ACCESS_COARSE_LOCATION
                     )
                     if (Build.VERSION.SDK_INT >= 33) perms.add(Manifest.permission.POST_NOTIFICATIONS)
-                    fineLocationLauncher.launch(perms.toTypedArray())
+                    runCatching { fineLocationLauncher.launch(perms.toTypedArray()) }
                 }
             )
         }
@@ -74,11 +89,15 @@ fun LocationPermissionGate(mapViewModel: MapViewModel, content: @Composable () -
                 body = "Cho phép ứng dụng chạy nền để không bỏ lỡ yêu thú/kỳ ngộ xuất hiện khi tắt màn hình. Một số thiết bị yêu cầu cấp quyền này trực tiếp trong Cài Đặt hệ thống.",
                 buttonLabel = "CẤP QUYỀN NỀN",
                 secondaryLabel = "MỞ CÀI ĐẶT HỆ THỐNG",
-                onClick = { backgroundLocationLauncher.launch(Manifest.permission.ACCESS_BACKGROUND_LOCATION) },
+                onClick = {
+                    runCatching { backgroundLocationLauncher.launch(Manifest.permission.ACCESS_BACKGROUND_LOCATION) }
+                },
                 onSecondaryClick = {
-                    context.startActivity(
-                        Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${context.packageName}"))
-                    )
+                    runCatching {
+                        context.startActivity(
+                            Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${context.packageName}"))
+                        )
+                    }
                 }
             )
         }

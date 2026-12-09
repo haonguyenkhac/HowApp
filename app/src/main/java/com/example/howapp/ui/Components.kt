@@ -255,7 +255,11 @@ fun LinhCanVisualization(
 
     val isGdxReady = remember { com.example.howapp.gdx.LibGdxInitializer.isLoaded }
 
-    val progressTarget = (exp.toFloat() / expGoal.coerceAtLeast(1)).coerceIn(0f, 1f)
+    val progressTarget = if (expGoal <= 0 || !exp.toFloat().isFinite()) {
+        0f
+    } else {
+        (exp.toFloat() / expGoal.coerceAtLeast(1)).coerceIn(0f, 1f)
+    }
     
     val animatedProgress by animateFloatAsState(
         targetValue = progressTarget,
@@ -422,7 +426,8 @@ fun StatusBarsSection(health: Int, maxHealth: Int, qi: Int, maxQi: Int, vitality
 
 @Composable
 fun StatusCard(label: String, value: Int, max: Int, color: Color, icon: ImageVector, modifier: Modifier = Modifier) {
-    val progress = remember(value, max) { (value.toFloat() / max).coerceIn(0f, 1f) }
+    val safeMax = max.coerceAtLeast(1)
+    val progress = remember(value, safeMax) { (value.toFloat() / safeMax).coerceIn(0f, 1f) }
     val animatedProgress by animateFloatAsState(
         targetValue = progress,
         animationSpec = tween(1000, easing = FastOutSlowInEasing),
@@ -526,7 +531,7 @@ fun VitalitySection(uiState: com.example.howapp.viewmodel.CultivationUiState) {
 
 @Composable
 fun VitalityBar(label: String, current: Float, max: Float, color: Color) {
-    val progress = (current / max).coerceIn(0f, 1f)
+    val progress = if (max <= 0f || !current.isFinite() || !max.isFinite()) 0f else (current / max).coerceIn(0f, 1f)
     Column {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
             Text(label, color = Color.Gray, fontSize = 10.sp)

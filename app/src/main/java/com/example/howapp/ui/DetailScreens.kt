@@ -254,7 +254,8 @@ fun SleepDetailScreen(uiState: CultivationUiState, onBack: () -> Unit, onPeriodS
 
 @Composable
 fun SleepStagesChartRedesign(stages: List<com.example.howapp.data.SleepStageData>) {
-    val totalMinutes = stages.sumOf { it.durationMinutes }.coerceAtLeast(1)
+    val validStages = stages.filter { it.durationMinutes > 0 }
+    val totalMinutes = validStages.sumOf { it.durationMinutes }.coerceAtLeast(1)
     
     Column {
         Card(
@@ -263,13 +264,15 @@ fun SleepStagesChartRedesign(stages: List<com.example.howapp.data.SleepStageData
             shape = RoundedCornerShape(16.dp)
         ) {
             Row(Modifier.fillMaxSize().padding(4.dp)) {
-                stages.forEach { stage ->
-                    val weight = stage.durationMinutes.toFloat() / totalMinutes
+                validStages.forEach { stage ->
+                    val weight = (stage.durationMinutes.toFloat() / totalMinutes).let {
+                        if (it.isFinite()) it else 0f
+                    }
                     if (weight > 0.01f) {
                         Box(
                             modifier = Modifier
                                 .fillMaxHeight()
-                                .weight(weight)
+                                .weight(weight.coerceAtMost(1f))
                                 .padding(horizontal = 1.dp)
                                 .background(getStageColor(stage.stageType), RoundedCornerShape(4.dp))
                         )
@@ -417,7 +420,7 @@ fun GenericStatChart(data: List<com.example.howapp.data.StatBucket>, color: Colo
         return
     }
     
-    val maxValue = (data.maxOfOrNull { it.value } ?: 10f).coerceAtLeast(1f)
+    val maxValue = (data.mapNotNull { it.value.takeIf { v -> v.isFinite() } }.maxOrNull() ?: 10f).coerceAtLeast(1f)
     Card(
         modifier = Modifier.fillMaxWidth().height(150.dp),
         colors = CardDefaults.cardColors(containerColor = SurfaceDark),
@@ -429,7 +432,8 @@ fun GenericStatChart(data: List<com.example.howapp.data.StatBucket>, color: Colo
             verticalAlignment = Alignment.Bottom
         ) {
             data.forEach { bucket ->
-                val heightFactor = (bucket.value / maxValue).coerceIn(0.01f, 1f)
+                val rawRatio = if (bucket.value.isFinite()) bucket.value / maxValue else 0f
+                val heightFactor = (if (rawRatio.isFinite()) rawRatio else 0f).coerceIn(0.01f, 1f)
                 Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
                     Box(
                         Modifier
@@ -980,7 +984,9 @@ fun QiStackedBarChart(data: List<com.example.howapp.data.QiStatBucket>, isLoadin
         return
     }
 
-    val maxTotal = (data.maxOfOrNull { it.qiMap.values.sum() } ?: 10f).coerceAtLeast(1f)
+    val maxTotal = (data.maxOfOrNull { bucket ->
+        bucket.qiMap.values.filter { it.isFinite() && it > 0f }.sum()
+    } ?: 10f).coerceAtLeast(1f)
 
     Card(
         modifier = Modifier.fillMaxWidth().height(200.dp),
@@ -993,10 +999,14 @@ fun QiStackedBarChart(data: List<com.example.howapp.data.QiStatBucket>, isLoadin
             verticalAlignment = Alignment.Bottom
         ) {
             data.forEach { bucket ->
+                val bucketTotal = bucket.qiMap.values.filter { it.isFinite() && it > 0f }.sum()
+                val effectiveMax = maxTotal.coerceAtLeast(bucketTotal).coerceAtLeast(1f)
                 Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
                     Box(Modifier.fillMaxWidth().fillMaxHeight(0.85f), contentAlignment = Alignment.BottomCenter) {
-                        Column {
+                        Column(Modifier.fillMaxWidth()) {
+                            var usedFraction = 0f
                             bucket.qiMap.forEach { (type, amount) ->
+                                if (!amount.isFinite() || amount <= 0f) return@forEach
                                 val color = when(type) {
                                     com.example.howapp.data.QiType.FIRE -> FireQiColor
                                     com.example.howapp.data.QiType.WATER -> WaterQiColor
@@ -1004,8 +1014,10 @@ fun QiStackedBarChart(data: List<com.example.howapp.data.QiStatBucket>, isLoadin
                                     com.example.howapp.data.QiType.METAL -> MetalQiColor
                                     else -> EarthQiColor
                                 }
-                                val heightFactor = amount / maxTotal
+                                val remaining = (1f - usedFraction).coerceAtLeast(0f)
+                                val heightFactor = (amount / effectiveMax).coerceIn(0f, remaining)
                                 if (heightFactor > 0.01f) {
+                                    usedFraction += heightFactor
                                     Box(
                                         Modifier
                                             .fillMaxWidth()
@@ -1224,8 +1236,10 @@ fun AttributeStatusRow(label: String, current: Int, max: Int, color: Color, icon
             Text("$current / $max", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
         }
         Spacer(Modifier.height(6.dp))
+        val safeMax = max.coerceAtLeast(1)
+        val safeProgress = (current.toFloat() / safeMax).let { if (it.isFinite()) it else 0f }.coerceIn(0f, 1f)
         LinearProgressIndicator(
-            progress = { (current.toFloat() / max).coerceIn(0f, 1f) },
+            progress = { safeProgress },
             modifier = Modifier.fillMaxWidth().height(6.dp).clip(CircleShape),
             color = color,
             trackColor = Color.White.copy(0.05f)

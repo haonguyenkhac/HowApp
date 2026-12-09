@@ -23,10 +23,10 @@ import kotlin.math.abs
  */
 class ArOrientationTracker(context: Context) : SensorEventListener {
 
-    private val sensorManager = context.getSystemService(Context.SENSOR_SERVICE) as SensorManager
+    private val sensorManager = context.getSystemService(Context.SENSOR_SERVICE) as? SensorManager
     private val rotationSensor: Sensor? =
-        sensorManager.getDefaultSensor(Sensor.TYPE_ROTATION_VECTOR)
-            ?: sensorManager.getDefaultSensor(Sensor.TYPE_GEOMAGNETIC_ROTATION_VECTOR)
+        sensorManager?.getDefaultSensor(Sensor.TYPE_ROTATION_VECTOR)
+            ?: sensorManager?.getDefaultSensor(Sensor.TYPE_GEOMAGNETIC_ROTATION_VECTOR)
 
     val isSupported: Boolean get() = rotationSensor != null
 
@@ -48,13 +48,17 @@ class ArOrientationTracker(context: Context) : SensorEventListener {
     var displayRotation: Int = Surface.ROTATION_0
 
     fun start() {
-        rotationSensor?.let {
-            sensorManager.registerListener(this, it, SensorManager.SENSOR_DELAY_GAME)
+        val mgr = sensorManager ?: return
+        val sensor = rotationSensor ?: return
+        runCatching {
+            mgr.registerListener(this, sensor, SensorManager.SENSOR_DELAY_GAME)
         }
     }
 
     fun stop() {
-        sensorManager.unregisterListener(this)
+        runCatching {
+            sensorManager?.unregisterListener(this)
+        }
     }
 
     override fun onSensorChanged(event: SensorEvent) {
@@ -62,21 +66,35 @@ class ArOrientationTracker(context: Context) : SensorEventListener {
             event.sensor.type != Sensor.TYPE_GEOMAGNETIC_ROTATION_VECTOR
         ) return
 
-        SensorManager.getRotationMatrixFromVector(rotationMatrix, event.values)
-
-        // Máy đang giơ lên như đang chụp ảnh: trục camera là -Z, nên remap để "ngẩng lên"
-        // ra giá trị pitch dương thay vì lẫn vào roll.
-        val (axisX, axisY) = when (displayRotation) {
-            Surface.ROTATION_90 -> SensorManager.AXIS_Z to SensorManager.AXIS_MINUS_X
-            Surface.ROTATION_180 -> SensorManager.AXIS_MINUS_X to SensorManager.AXIS_MINUS_Z
-            Surface.ROTATION_270 -> SensorManager.AXIS_MINUS_Z to SensorManager.AXIS_X
-            else -> SensorManager.AXIS_X to SensorManager.AXIS_Z
+        val rawValues = event.values
+        if (rawValues.size < 3) return
+        val vector = if (rawValues.size > 4) rawValues.copyOf(4) else rawValues
+        for (v in vector) {
+            if (!v.isFinite()) return
         }
-        SensorManager.remapCoordinateSystem(rotationMatrix, axisX, axisY, remappedMatrix)
-        SensorManager.getOrientation(remappedMatrix, orientation)
+
+        val computed = try {
+            SensorManager.getRotationMatrixFromVector(rotationMatrix, vector)
+
+            // Máy đang giơ lên như đang chụp ảnh: trục camera là -Z, nên remap để "ngẩng lên"
+            // ra giá trị pitch dương thay vì lẫn vào roll.
+            val (axisX, axisY) = when (displayRotation) {
+                Surface.ROTATION_90 -> SensorManager.AXIS_Z to SensorManager.AXIS_MINUS_X
+                Surface.ROTATION_180 -> SensorManager.AXIS_MINUS_X to SensorManager.AXIS_MINUS_Z
+                Surface.ROTATION_270 -> SensorManager.AXIS_MINUS_Z to SensorManager.AXIS_X
+                else -> SensorManager.AXIS_X to SensorManager.AXIS_Z
+            }
+            SensorManager.remapCoordinateSystem(rotationMatrix, axisX, axisY, remappedMatrix)
+            SensorManager.getOrientation(remappedMatrix, orientation)
+            true
+        } catch (_: Exception) {
+            false
+        }
+        if (!computed) return
 
         val rawAzimuth = Math.toDegrees(orientation[0].toDouble()).toFloat()
         val rawPitch = Math.toDegrees(orientation[1].toDouble()).toFloat()
+        if (!rawAzimuth.isFinite() || !rawPitch.isFinite()) return
 
         // orientation[1] âm khi ngẩng máy lên, nên đảo dấu cho trực giác.
         val targetAzimuth = normalizeDegrees(rawAzimuth)
