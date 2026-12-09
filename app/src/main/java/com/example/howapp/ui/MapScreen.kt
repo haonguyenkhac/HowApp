@@ -66,6 +66,12 @@ import com.example.howapp.ui.theme.GoldTien
 import com.example.howapp.viewmodel.MapViewModel
 import com.example.howapp.viewmodel.PlayerBattleStats
 import com.example.howapp.viewmodel.SpawnUiModel
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import org.osmdroid.events.MapListener
+import org.osmdroid.events.ScrollEvent
+import org.osmdroid.events.ZoomEvent
 import org.osmdroid.tileprovider.tilesource.TileSourceFactory
 import org.osmdroid.util.GeoPoint
 import org.osmdroid.views.CustomZoomButtonsController
@@ -75,6 +81,7 @@ import kotlinx.coroutines.delay
 import kotlin.math.abs
 
 private const val RADAR_RANGE_METERS = 300.0
+private val DEFAULT_FALLBACK_LOCATION = GeoPoint(21.0285, 105.8542)
 
 /** Hệ số nội suy mỗi frame (~60fps): vị trí hiển thị đuổi theo fix GPS trong khoảng 200ms. */
 private const val POSITION_LERP_ALPHA = 0.12
@@ -156,6 +163,43 @@ fun MapScreen(mapViewModel: MapViewModel, stats: PlayerBattleStats) {
         onDispose { mapViewModel.setMapScreenActive(false) }
     }
 
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val latestUiState by rememberUpdatedState(mapUiState)
+
+    // Gắn vòng đời Activity/Screen với MapView: nạp và cập nhật lại map ngay khi ON_RESUME
+    DisposableEffect(lifecycleOwner, mapViewRef) {
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_RESUME -> {
+                    val state = latestUiState
+                    mapViewRef?.onResume()
+                    val targetCenter = if (state.followMode) {
+                        state.mapCameraTarget ?: state.simulatedLocation ?: state.currentLocation ?: state.mapCameraCenter ?: DEFAULT_FALLBACK_LOCATION
+                    } else {
+                        state.mapCameraCenter ?: state.simulatedLocation ?: state.currentLocation ?: DEFAULT_FALLBACK_LOCATION
+                    }
+                    mapViewRef?.controller?.setZoom(state.mapZoomLevel)
+                    mapViewRef?.controller?.setCenter(targetCenter)
+                    mapViewRef?.invalidate()
+                }
+                Lifecycle.Event.ON_PAUSE -> {
+                    mapViewRef?.let { map ->
+                        val center = map.mapCenter?.let { GeoPoint(it.latitude, it.longitude) }
+                        if (center != null) {
+                            mapViewModel.updateCameraPosition(center, map.zoomLevelDouble)
+                        }
+                        map.onPause()
+                    }
+                }
+                else -> {}
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+        }
+    }
+
     // Vòng lặp frame đọc giá trị mới nhất mà không cần khởi động lại effect.
     val targetLocation by rememberUpdatedState(mapUiState.currentLocation)
     val accuracyMeters by rememberUpdatedState(mapUiState.locationAccuracyMeters)
@@ -194,9 +238,13 @@ fun MapScreen(mapViewModel: MapViewModel, stats: PlayerBattleStats) {
         }
     }
 
-    // Camera nhảy tới địa danh vừa tìm — chạy đúng một lần mỗi lần đổi mục tiêu.
+    // Camera nhảy tới địa danh vừa tìm hoặc mục tiêu di chuyển — chạy mỗi lần mapCameraTarget đổi.
     LaunchedEffect(mapUiState.mapCameraTarget) {
-        mapUiState.mapCameraTarget?.let { mapViewRef?.controller?.animateTo(it) }
+        mapUiState.mapCameraTarget?.let { target ->
+            tracker.step(target)
+            playerMarkerRef.value?.position = target
+            mapViewRef?.controller?.animateTo(target)
+        }
     }
 
     // Marker yêu thú + linh địa chỉ dựng lại khi tập hợp đổi, không phải mỗi lần state đổi.
@@ -263,12 +311,28 @@ fun MapScreen(mapViewModel: MapViewModel, stats: PlayerBattleStats) {
                     setTileSource(TileSourceFactory.MAPNIK)
                     setMultiTouchControls(true)
                     zoomController.setVisibility(CustomZoomButtonsController.Visibility.NEVER)
-                    controller.setZoom(18.0)
+
+                    // Lifecycle-aware: kích hoạt nạp tile và render ngay khi khởi tạo
+                    onResume()
+
+                    // Khôi phục mức thu phóng và vị trí trung tâm từ ViewModel ngay khi khởi tạo
+                    val restoredZoom = mapUiState.mapZoomLevel
+                    val restoredCenter = if (mapUiState.followMode) {
+                        mapUiState.mapCameraTarget ?: mapUiState.simulatedLocation ?: mapUiState.currentLocation ?: mapUiState.mapCameraCenter ?: DEFAULT_FALLBACK_LOCATION
+                    } else {
+                        mapUiState.mapCameraCenter ?: mapUiState.simulatedLocation ?: mapUiState.currentLocation ?: DEFAULT_FALLBACK_LOCATION
+                    }
+                    controller.setZoom(restoredZoom)
+                    controller.setCenter(restoredCenter)
+                    tracker.step(restoredCenter)
+
                     overlays.add(pulseOverlay)
 
                     // Marker của Đạo Hữu tồn tại suốt vòng đời bản đồ; mỗi frame chỉ đổi toạ độ.
                     val playerMarker = Marker(this).apply {
                         title = "Vị trí của Đạo Hữu"
+                        val playerPos = mapUiState.simulatedLocation ?: mapUiState.currentLocation ?: restoredCenter
+                        position = playerPos
                         setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER)
                         icon = playerMarkerIcon(context, CyanEnergy.toArgb())
                     }
@@ -277,20 +341,51 @@ fun MapScreen(mapViewModel: MapViewModel, stats: PlayerBattleStats) {
 
                     applyMapSkin(this, MapSkin.LINH_GIOI)
 
+                    // Lắng nghe sự kiện di chuyển và thu phóng để lưu trữ trạng thái camera vào ViewModel
+                    // Không tắt followMode tại đây vì controller.setCenter/animateTo cũng phát ScrollEvent;
+                    // thao tác kéo tay đã xử lý tắt followMode trong setOnTouchListener.
+                    addMapListener(object : MapListener {
+                        override fun onScroll(event: ScrollEvent?): Boolean {
+                            val center = mapCenter?.let { GeoPoint(it.latitude, it.longitude) } ?: return false
+                            mapViewModel.updateCameraPosition(center, zoomLevelDouble, userInitiated = false)
+                            return false
+                        }
+
+                        override fun onZoom(event: ZoomEvent?): Boolean {
+                            val center = mapCenter?.let { GeoPoint(it.latitude, it.longitude) } ?: return false
+                            val zoom = event?.zoomLevel ?: zoomLevelDouble
+                            mapViewModel.updateCameraPosition(center, zoom, userInitiated = false)
+                            return false
+                        }
+                    })
+
                     // Người chơi tự kéo bản đồ thì thôi bám theo, tránh giật về mỗi giây.
                     setOnTouchListener { _, event ->
                         if (event.action == MotionEvent.ACTION_MOVE) mapViewModel.onUserPannedMap()
                         false
                     }
                     mapViewRef = this
+
+                    // Kích hoạt nạp tile và vẽ bản đồ ngay lập tức dựa trên ViewModel state
+                    post { invalidate() }
                 }
             },
-            update = { /* Mọi cập nhật động do các effect ở trên xử lý trực tiếp trên overlay. */ },
+            update = { mapView ->
+                val targetLoc = mapUiState.mapCameraTarget ?: mapUiState.simulatedLocation ?: mapUiState.currentLocation
+                if (targetLoc != null && mapUiState.followMode) {
+                    mapView.controller.setCenter(targetLoc)
+                }
+            },
             onRelease = { mapView ->
+                val currentCenter = mapView.mapCenter?.let { GeoPoint(it.latitude, it.longitude) }
+                if (currentCenter != null) {
+                    mapViewModel.updateCameraPosition(currentCenter, mapView.zoomLevelDouble)
+                }
                 spawnMarkers.clear()
                 playerMarkerRef.value = null
                 mapViewRef = null
                 mapView.setOnTouchListener(null)
+                mapView.onPause()
                 mapView.onDetach()
             }
         )

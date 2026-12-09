@@ -12,8 +12,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
@@ -38,6 +40,7 @@ fun MonsterVisual(
     state: SpriteState = SpriteState.IDLE,
     /** Cho phép tạm dừng hoạt ảnh, ví dụ khi thực thể đã bị hạ. */
     animating: Boolean = true,
+    blendMode: BlendMode? = null,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -73,7 +76,6 @@ fun MonsterVisual(
         contentDescription = null,
         modifier = modifier.size(sizeDp.dp),
         contentScale = ContentScale.Fit,
-        // Pixel art phải giữ cạnh sắc; làm mịn sẽ biến sprite thành vệt nhoè.
-        filterQuality = FilterQuality.None
+        filterQuality = FilterQuality.Medium
     )
 }

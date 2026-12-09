@@ -2,18 +2,19 @@ package com.example.howapp.ui
 
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
-import androidx.compose.ui.platform.LocalContext
-import com.example.howapp.ui.sprite.MonsterVisual
-import com.example.howapp.ui.sprite.SpriteRegistry
-import com.example.howapp.ui.sprite.SpriteState
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.BlendMode
@@ -26,7 +27,16 @@ import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.unit.dp
+import com.example.howapp.R
 import com.example.howapp.data.CultivationPath
+import com.example.howapp.ui.sprite.MonsterVisual
+import com.example.howapp.ui.sprite.SpriteRegistry
+import com.example.howapp.ui.sprite.SpriteState
 import kotlin.math.cos
 import kotlin.math.sin
 
@@ -129,26 +139,15 @@ fun CultivatorFigure(
     val context = LocalContext.current
     val spriteId = spriteIdFor(path)
 
-    // Có tranh vẽ thì dùng tranh, giữ lại hào quang/khí phía sau để vẫn có chuyển động.
+    // Có tranh vẽ sprite sheet thì dùng sprite
     LaunchedEffect(Unit) { SpriteRegistry.ensureScanned(context) }
     val hasArt = remember(spriteId) { SpriteRegistry.hasSprite(spriteId, SpriteState.IDLE) }
-    if (hasArt) {
-        Box(modifier, contentAlignment = Alignment.Center) {
-            MonsterVisual(
-                defId = spriteId,
-                emojiFallback = "🧘",
-                sizeDp = 200,
-                state = if (isSyncing) SpriteState.ATTACK else SpriteState.IDLE,
-                modifier = Modifier.fillMaxSize()
-            )
-        }
-        return
-    }
+
     val transition = rememberInfiniteTransition(label = "Cultivator")
 
-    // Thở: cả thân nhấc lên hạ xuống rất nhẹ. Đây là thứ khiến hình trông sống mà không ồn ào.
+    // Thở: cả thân nhấc lên hạ xuống rất nhẹ.
     val breath by transition.animateFloat(
-        initialValue = -1f, targetValue = 1f,
+        initialValue = -6f, targetValue = 6f,
         animationSpec = infiniteRepeatable(tween(3200, easing = FastOutSlowInEasing), RepeatMode.Reverse),
         label = "breath"
     )
@@ -168,17 +167,59 @@ fun CultivatorFigure(
         label = "counterSpin"
     )
 
+    val imageRes = when (path) {
+        CultivationPath.ORTHODOX -> R.drawable.img_cultivator_orthodox
+        CultivationPath.DEMONIC -> R.drawable.img_cultivator_demonic
+        CultivationPath.CHAOS -> R.drawable.img_cultivator_chaos
+    }
+
     Box(modifier, contentAlignment = Alignment.Center) {
+        // Hào quang năng lượng phía sau
         Canvas(Modifier.fillMaxSize()) {
             val unit = size.minDimension / 200f
             val cx = size.width / 2f
-            // Trọng tâm hình hơi cao hơn giữa khung để chừa chỗ cho đài toạ bên dưới.
-            val baseY = size.height * 0.60f + breath * unit * 1.2f
+            val baseY = size.height * 0.55f + breath * 0.4f
 
             drawAura(art, cx, baseY, unit, spin, counterSpin, isSyncing)
             drawPedestal(art, cx, baseY, unit)
-            drawBody(art, cx, baseY, unit)
-            drawHeadAndCrown(art, cx, baseY, unit, spin)
+        }
+
+        // Nhân vật tu sĩ (Dùng Sprite Sheet nếu có, fallback về ảnh chân thần)
+        Box(
+            modifier = Modifier
+                .fillMaxSize(0.85f)
+                .graphicsLayer {
+                    translationY = breath
+                },
+            contentAlignment = Alignment.Center
+        ) {
+            if (hasArt) {
+                MonsterVisual(
+                    defId = spriteId,
+                    emojiFallback = "🧘",
+                    sizeDp = 220,
+                    state = if (isSyncing) SpriteState.ATTACK else SpriteState.IDLE,
+                    modifier = Modifier.fillMaxSize()
+                )
+            } else {
+                Image(
+                    painter = painterResource(id = imageRes),
+                    contentDescription = "Chân Thân Tu Sĩ ${path.name}",
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .clip(CircleShape)
+                        .border(2.dp, art.accent.copy(alpha = 0.7f), CircleShape)
+                        .background(Color.Black.copy(alpha = 0.25f)),
+                    contentScale = ContentScale.Crop
+                )
+            }
+        }
+
+        // Linh đan / Khí trận Đan Điền xoay tròn phía trước
+        Canvas(Modifier.fillMaxSize()) {
+            val unit = size.minDimension / 200f
+            val cx = size.width / 2f
+            val baseY = size.height * 0.55f + breath * 0.4f
             drawDantian(art, cx, baseY, unit, orbPulse, spin, isSyncing)
         }
     }

@@ -3,8 +3,11 @@ package com.example.howapp.ui.sprite
 /** Các trạng thái hoạt ảnh một thực thể có thể có. */
 enum class SpriteState(val fileSuffix: String) {
     IDLE("idle"),
+    RUN("run"),
     ATTACK("attack"),
-    HURT("hurt")
+    SKILL("skill"),
+    HURT("hurt"),
+    DEATH("death")
 }
 
 /**
@@ -35,7 +38,7 @@ data class SpriteSheet(
         const val SPRITE_DIR = "sprites"
 
         /** Regex bắt đúng quy ước ở trên, dùng để dò file có sẵn trong assets. */
-        private val NAME_PATTERN = Regex("""^(.+)_(idle|attack|hurt)_(\d+)x(\d+)\.png$""")
+        private val NAME_PATTERN = Regex("""^(.+)_(idle|run|attack|skill|hurt|death)_(\d+)x(\d+)\.(png|jpg|jpeg)$""", RegexOption.IGNORE_CASE)
 
         /**
          * Đọc một tên file trong assets thành [SpriteSheet] cùng khoá tra cứu.

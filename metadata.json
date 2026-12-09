@@ -1,4 +1,5 @@
 {
   "name": "HowAPP",
-  "description": "Cultivation RPG health tracker turning Health Connect data into Xianxia stats, Qi elements, and tribulations."
+  "description": "Cultivation RPG health tracker turning Health Connect data into Xianxia stats, Qi elements, and tribulations.",
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

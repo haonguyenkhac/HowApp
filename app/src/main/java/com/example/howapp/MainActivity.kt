@@ -8,7 +8,7 @@ import android.os.Bundle
 import android.os.PowerManager
 import android.provider.Settings
 import android.util.Log
-import androidx.activity.ComponentActivity
+import androidx.fragment.app.FragmentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -38,6 +38,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.work.*
+import com.badlogic.gdx.backends.android.AndroidFragmentApplication
 import com.example.howapp.data.BleManager
 import com.example.howapp.data.HealthManager
 import com.example.howapp.data.SyncWorker
@@ -48,17 +49,23 @@ import com.example.howapp.viewmodel.CultivationViewModel
 import com.example.howapp.viewmodel.MapViewModel
 import kotlinx.coroutines.delay
 
-class MainActivity : ComponentActivity() {
+class MainActivity : FragmentActivity(), AndroidFragmentApplication.Callbacks {
     private var healthConnectStatus: Int = HealthConnectClient.SDK_UNAVAILABLE
+
+    override fun exit() {
+        Log.d("MainActivity", "LibGDX exit requested")
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
         LibGdxInitializer.load()
         WindowCompat.setDecorFitsSystemWindows(window, false)
-        WindowInsetsControllerCompat(window, window.decorView).let { controller ->
-            controller.hide(WindowInsetsCompat.Type.systemBars())
-            controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        window.decorView.post {
+            WindowInsetsControllerCompat(window, window.decorView).let { controller ->
+                controller.hide(WindowInsetsCompat.Type.systemBars())
+                controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            }
         }
 
         healthConnectStatus = HealthConnectClient.getSdkStatus(this)
@@ -87,8 +94,6 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
-
-        requestIgnoreBatteryOptimizations()
     }
 
     @Composable

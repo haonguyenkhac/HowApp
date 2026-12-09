@@ -69,6 +69,8 @@ data class MapUiState(
     val hasBackgroundLocationPermission: Boolean = false,
     val currentLocation: GeoPoint? = null,
     val mapCameraTarget: GeoPoint? = null,
+    val mapCameraCenter: GeoPoint? = null,
+    val mapZoomLevel: Double = 18.0,
     val currentRegionName: String? = null,
     val simulationMode: Boolean = false,
     val simulatedLocation: GeoPoint? = null,
@@ -259,8 +261,12 @@ class MapViewModel(
     }
 
     private fun setEffectiveLocation(point: GeoPoint) {
-        _uiState.update {
-            it.copy(currentLocation = point, currentRegionName = LinhDiaNamer.nameFor(point.latitude, point.longitude))
+        _uiState.update { current ->
+            current.copy(
+                currentLocation = point,
+                currentRegionName = LinhDiaNamer.nameFor(point.latitude, point.longitude),
+                mapCameraCenter = if (current.followMode || current.mapCameraCenter == null) point else current.mapCameraCenter
+            )
         }
         viewModelScope.launch { refreshSpawnsForLocation(point.latitude, point.longitude) }
         refreshLinhDiaProximity(point, allKnownPois)
@@ -541,31 +547,31 @@ class MapViewModel(
     fun toggleSimulationMode(enabled: Boolean) {
         if (enabled) {
             val seed = _uiState.value.currentLocation ?: DEFAULT_FALLBACK_LOCATION
-            _uiState.update { it.copy(simulationMode = true, simulatedLocation = seed) }
+            _uiState.update { it.copy(simulationMode = true, simulatedLocation = seed, mapCameraTarget = seed, mapCameraCenter = seed, followMode = true) }
             setEffectiveLocation(seed)
         } else {
-            _uiState.update { it.copy(simulationMode = false, simulatedLocation = null) }
-            LocationTrackingService.currentLocation.value?.let {
-                setEffectiveLocation(GeoPoint(it.latitude, it.longitude))
-            }
+            val current = LocationTrackingService.currentLocation.value?.let { GeoPoint(it.latitude, it.longitude) } ?: DEFAULT_FALLBACK_LOCATION
+            _uiState.update { it.copy(simulationMode = false, simulatedLocation = null, mapCameraTarget = current, mapCameraCenter = current, followMode = true) }
+            setEffectiveLocation(current)
         }
     }
 
     fun moveSimulated(dLatSteps: Int, dLngSteps: Int) {
         if (!_uiState.value.simulationMode) return
-        val current = _uiState.value.simulatedLocation ?: DEFAULT_FALLBACK_LOCATION
+        val current = _uiState.value.simulatedLocation ?: _uiState.value.currentLocation ?: DEFAULT_FALLBACK_LOCATION
         val moved = GeoPoint(
             current.latitude + dLatSteps * SIMULATED_STEP_DEG,
             current.longitude + dLngSteps * SIMULATED_STEP_DEG
         )
-        _uiState.update { it.copy(simulatedLocation = moved) }
+        _uiState.update { it.copy(simulatedLocation = moved, mapCameraTarget = moved, mapCameraCenter = moved, followMode = true) }
         setEffectiveLocation(moved)
     }
 
     // --- Điều khiển bản đồ ---
 
     fun recenterToMe() {
-        _uiState.update { it.copy(mapCameraTarget = null, followMode = true) }
+        val target = _uiState.value.simulatedLocation ?: _uiState.value.currentLocation ?: DEFAULT_FALLBACK_LOCATION
+        _uiState.update { it.copy(mapCameraTarget = target, mapCameraCenter = target, followMode = true) }
     }
 
     /** Người chơi tự kéo bản đồ thì ngừng tự động bám theo, tránh giật về mỗi lần có fix mới. */
@@ -573,9 +579,33 @@ class MapViewModel(
         if (_uiState.value.followMode) _uiState.update { it.copy(followMode = false) }
     }
 
+    /** Cập nhật vị trí trung tâm và mức thu phóng của MapView để lưu trữ trạng thái camera. */
+    fun updateCameraPosition(center: GeoPoint, zoom: Double, userInitiated: Boolean = false) {
+        _uiState.update { current ->
+            current.copy(
+                mapCameraCenter = center,
+                mapZoomLevel = zoom,
+                followMode = if (userInitiated) false else current.followMode
+            )
+        }
+    }
+
+    /** Lưu trữ vị trí trung tâm và mức thu phóng khi người dùng cuộn hoặc phóng to/thu nhỏ bản đồ. */
+    fun onMapScrolledOrZoomed(center: GeoPoint, zoom: Double) {
+        _uiState.update { current ->
+            current.copy(
+                mapCameraCenter = center,
+                mapZoomLevel = zoom,
+                followMode = false
+            )
+        }
+    }
+
     /**
      * Bản đồ mở → định vị chính xác cao 1Hz; đóng → về chế độ tiết kiệm pin.
      * Chỉ gọi từ vòng đời của MapScreen.
+     * Lưu ý: Không ép đặt lại followMode hay mapCameraTarget tại đây để đảm bảo trạng thái camera
+     * (vị trí trung tâm và mức thu phóng) được khôi phục chính xác khi chuyển đổi tab hoặc điều hướng.
      */
     fun setMapScreenActive(active: Boolean) {
         if (!_uiState.value.hasFineLocationPermission) return
@@ -594,12 +624,11 @@ class MapViewModel(
                 _uiState.update { it.copy(searchError = "Không tìm thấy địa danh \"$query\"") }
                 return@launch
             }
-            // Nhảy tới địa danh khác thì ngừng bám theo vị trí thật, nếu không camera sẽ
-            // bị kéo về chỗ Đạo Hữu ngay frame sau.
-            _uiState.update { it.copy(mapCameraTarget = result, searchError = null, followMode = false) }
             if (_uiState.value.simulationMode) {
-                _uiState.update { it.copy(simulatedLocation = result) }
+                _uiState.update { it.copy(simulatedLocation = result, mapCameraTarget = result, mapCameraCenter = result, searchError = null, followMode = true) }
                 setEffectiveLocation(result)
+            } else {
+                _uiState.update { it.copy(mapCameraTarget = result, mapCameraCenter = result, searchError = null, followMode = false) }
             }
         }
     }
