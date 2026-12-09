@@ -202,10 +202,12 @@ class CultivationViewModel(
         val discoveredLock = Any()
         bleManager.onDeviceDiscovered = { device ->
             val snapshot = synchronized(discoveredLock) {
-                discoveredDevices.add(device)
-                discoveredDevices.toList()
+                if (!discoveredDevices.add(device)) null
+                else discoveredDevices.toList()
             }
-            _uiState.update { it.copy(discoveredDevices = snapshot) }
+            if (snapshot != null) {
+                _uiState.update { it.copy(discoveredDevices = snapshot) }
+            }
         }
         bleManager.onConnectionStateChanged = { state ->
             _uiState.update { it.copy(connectionState = state) }
@@ -213,12 +215,13 @@ class CultivationViewModel(
     }
 
     fun triggerSync() {
-        if (_uiState.value.syncMode == 0) {
+        if (_uiState.value.syncMode == 0 && !_uiState.value.isSyncing) {
             syncHealthConnectData()
         }
     }
 
     private fun syncHealthConnectData() {
+        if (_uiState.value.isSyncing) return
         _uiState.update { it.copy(isSyncing = true) }
         viewModelScope.launch {
             try {
@@ -431,7 +434,7 @@ class CultivationViewModel(
         absorbedQi.forEach { (type, amount) ->
             val key = "DAILY_QI_${todayStr}_${type.name}"
             val current = prefs.getFloat(key, 0f)
-            prefs.edit().putFloat(key, current + amount).apply()
+            editor.putFloat(key, current + amount)
         }
 
         editor.putString("LAST_SYNC_DATE", todayStr).apply()
@@ -697,6 +700,7 @@ class CultivationViewModel(
     }
 
     fun setSelectedTab(index: Int) {
+        if (_uiState.value.selectedTab == index) return
         _uiState.value = _uiState.value.copy(selectedTab = index)
     }
 
@@ -814,6 +818,7 @@ class CultivationViewModel(
     }
 
     fun performRebirth() {
+        if (_uiState.value.isSyncing) return
         _uiState.update { it.copy(isSyncing = true) }
         viewModelScope.launch {
             try {
@@ -861,8 +866,10 @@ class CultivationViewModel(
                     refreshDominantQi()
 
                     val todayStr = SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()).format(Date())
-                    prefs.edit().putString("LAST_SYNC_DATE", todayStr).apply()
-                    (0..23).forEach { hour -> prefs.edit().remove("HOURLY_STEPS_$hour").apply() }
+                    prefs.edit().apply {
+                        putString("LAST_SYNC_DATE", todayStr)
+                        (0..23).forEach { hour -> remove("HOURLY_STEPS_$hour") }
+                    }.apply()
 
                     saveAllDataToPrefs()
                 }

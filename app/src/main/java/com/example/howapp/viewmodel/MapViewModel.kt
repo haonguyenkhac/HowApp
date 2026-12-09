@@ -47,14 +47,17 @@ import com.example.howapp.utils.LinhDiaNamer
 import com.example.howapp.utils.RealmSystem
 import com.example.howapp.utils.SpawnGenerator
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.osmdroid.util.GeoPoint
 import java.time.LocalDate
+import kotlin.math.abs
 import kotlin.random.Random
 
 private val DEFAULT_FALLBACK_LOCATION = GeoPoint(21.0285, 105.8542) // Hà Nội — dùng khi chưa có GPS fix
@@ -235,8 +238,14 @@ class MapViewModel(
                 .catch { Log.w("MapViewModel", "observeAllPois error: ${it.message}") }
                 .collect { pois ->
                     allKnownPois = pois
-                    _uiState.value.currentLocation?.let { refreshLinhDiaProximity(it, pois) }
-                    runCatching { refreshLinhDiaSpawns(_uiState.value.nearbyLinhDia) }
+                    _uiState.value.currentLocation?.let { loc ->
+                        refreshLinhDiaProximityAsync(loc, pois)
+                    }
+                    launchSafely("refreshLinhDiaSpawns") {
+                        withContext(Dispatchers.IO) {
+                            refreshLinhDiaSpawns(_uiState.value.nearbyLinhDia)
+                        }
+                    }
                 }
         }
         viewModelScope.launch {
@@ -246,11 +255,16 @@ class MapViewModel(
                     if (!_uiState.value.simulationMode) {
                         location?.let {
                             if (!it.latitude.isFinite() || !it.longitude.isFinite()) return@let
-                            _uiState.update { state ->
-                                state.copy(
-                                    locationAccuracyMeters = if (it.hasAccuracy() && it.accuracy.isFinite()) it.accuracy else null,
-                                    speedMetersPerSecond = if (it.hasSpeed() && it.speed.isFinite()) it.speed else 0f
-                                )
+                            val newAcc = if (it.hasAccuracy() && it.accuracy.isFinite()) it.accuracy else null
+                            val newSpeed = if (it.hasSpeed() && it.speed.isFinite()) it.speed else 0f
+                            val cur = _uiState.value
+                            if (cur.locationAccuracyMeters != newAcc || cur.speedMetersPerSecond != newSpeed) {
+                                _uiState.update { state ->
+                                    state.copy(
+                                        locationAccuracyMeters = newAcc,
+                                        speedMetersPerSecond = newSpeed
+                                    )
+                                }
                             }
                             setEffectiveLocation(GeoPoint(it.latitude, it.longitude))
                         }
@@ -273,7 +287,10 @@ class MapViewModel(
             fineGranted
         }
 
-        _uiState.update { it.copy(hasFineLocationPermission = fineGranted, hasBackgroundLocationPermission = backgroundGranted) }
+        val current = _uiState.value
+        if (current.hasFineLocationPermission != fineGranted || current.hasBackgroundLocationPermission != backgroundGranted) {
+            _uiState.update { it.copy(hasFineLocationPermission = fineGranted, hasBackgroundLocationPermission = backgroundGranted) }
+        }
         if (fineGranted) LocationTrackingService.start(appContext)
     }
 
@@ -295,17 +312,31 @@ class MapViewModel(
 
     private fun setEffectiveLocation(point: GeoPoint) {
         if (!point.latitude.isFinite() || !point.longitude.isFinite()) return
-        _uiState.update { current ->
-            current.copy(
-                currentLocation = point,
-                currentRegionName = LinhDiaNamer.nameFor(point.latitude, point.longitude),
-                mapCameraCenter = if (current.followMode || current.mapCameraCenter == null) point else current.mapCameraCenter
-            )
+        val prev = _uiState.value.currentLocation
+        val movedMeaningfully = prev == null ||
+            abs(point.latitude - prev.latitude) >= 1e-6 ||
+            abs(point.longitude - prev.longitude) >= 1e-6
+        if (movedMeaningfully) {
+            _uiState.update { current ->
+                current.copy(
+                    currentLocation = point,
+                    currentRegionName = LinhDiaNamer.nameFor(point.latitude, point.longitude),
+                    mapCameraCenter = if (current.followMode || current.mapCameraCenter == null) point else current.mapCameraCenter
+                )
+            }
         }
-        launchSafely("refreshSpawnsForLocation") { refreshSpawnsForLocation(point.latitude, point.longitude) }
-        refreshLinhDiaProximity(point, allKnownPois)
+        launchSafely("refreshSpawnsForLocation") {
+            withContext(Dispatchers.IO) {
+                refreshSpawnsForLocation(point.latitude, point.longitude)
+            }
+        }
+        refreshLinhDiaProximityAsync(point, allKnownPois)
         // Phải sinh tao ngộ ngay khi vào tầm một linh địa đã biết sẵn, chứ không chờ Room phát lại.
-        launchSafely("refreshLinhDiaSpawns") { refreshLinhDiaSpawns(_uiState.value.nearbyLinhDia) }
+        launchSafely("refreshLinhDiaSpawns") {
+            withContext(Dispatchers.IO) {
+                refreshLinhDiaSpawns(_uiState.value.nearbyLinhDia)
+            }
+        }
         maybeAutoInteract(point)
         ensureWorldGeometry(point)
         discoverLinhDia(point)
@@ -423,18 +454,32 @@ class MapViewModel(
         }
     }
 
-    /** Lọc linh địa theo khoảng cách và xác định Đạo Hữu đang đứng trong linh địa nào. */
-    private fun refreshLinhDiaProximity(at: GeoPoint, allPois: List<LinhDiaPoiEntity>) {
-        val nearby = allPois.filter {
-            distanceMeters(at, it.lat, it.lng) <= linhDiaVisibleRadiusMeters
-        }
-        val standing = nearby
-            .map { it to distanceMeters(at, it.lat, it.lng) }
-            .filter { it.second <= linhDiaInfluenceRadiusMeters }
-            .minByOrNull { it.second }
-            ?.first
+    private var proximityJob: kotlinx.coroutines.Job? = null
 
-        _uiState.update { it.copy(nearbyLinhDia = nearby, standingInLinhDia = standing) }
+    /** Lọc linh địa theo khoảng cách trên Dispatchers.Default và chỉ cập nhật state nếu tập POI đổi. */
+    private fun refreshLinhDiaProximityAsync(at: GeoPoint, allPois: List<LinhDiaPoiEntity>) {
+        if (allPois.isEmpty() && _uiState.value.nearbyLinhDia.isEmpty() && _uiState.value.standingInLinhDia == null) return
+        proximityJob?.cancel()
+        proximityJob = launchSafely("refreshLinhDiaProximity") {
+            val (nearby, standing) = withContext(Dispatchers.Default) {
+                val filtered = allPois.filter {
+                    distanceMeters(at, it.lat, it.lng) <= linhDiaVisibleRadiusMeters
+                }
+                val stand = filtered
+                    .map { it to distanceMeters(at, it.lat, it.lng) }
+                    .filter { it.second <= linhDiaInfluenceRadiusMeters }
+                    .minByOrNull { it.second }
+                    ?.first
+                filtered to stand
+            }
+            val current = _uiState.value
+            val sameNearby = current.nearbyLinhDia.size == nearby.size &&
+                current.nearbyLinhDia.map { it.osmId } == nearby.map { it.osmId }
+            val sameStanding = current.standingInLinhDia?.osmId == standing?.osmId
+            if (!sameNearby || !sameStanding) {
+                _uiState.update { it.copy(nearbyLinhDia = nearby, standingInLinhDia = standing) }
+            }
+        }
     }
 
     /**
@@ -548,6 +593,7 @@ class MapViewModel(
 
     /** CultivationScreen đẩy chỉ số sang để tự động khởi trận không cần chờ người chơi chạm. */
     fun updatePlayerStats(stats: PlayerBattleStats) {
+        if (_uiState.value.playerStats == stats) return
         _uiState.update { it.copy(playerStats = stats) }
     }
 
@@ -629,11 +675,19 @@ class MapViewModel(
     fun updateCameraPosition(center: GeoPoint, zoom: Double, userInitiated: Boolean = false) {
         if (!center.latitude.isFinite() || !center.longitude.isFinite()) return
         val safeZoom = (if (zoom.isFinite()) zoom else 18.0).coerceIn(3.0, 21.0)
-        _uiState.update { current ->
-            current.copy(
+        val current = _uiState.value
+        val curCenter = current.mapCameraCenter
+        val centerUnchanged = curCenter != null &&
+            abs(curCenter.latitude - center.latitude) < 1e-5 &&
+            abs(curCenter.longitude - center.longitude) < 1e-5
+        val zoomUnchanged = abs(safeZoom - current.mapZoomLevel) < 0.02
+        val followUnchanged = !userInitiated || !current.followMode
+        if (centerUnchanged && zoomUnchanged && followUnchanged) return
+        _uiState.update { state ->
+            state.copy(
                 mapCameraCenter = center,
                 mapZoomLevel = safeZoom,
-                followMode = if (userInitiated) false else current.followMode
+                followMode = if (userInitiated) false else state.followMode
             )
         }
     }
@@ -929,7 +983,9 @@ class MapViewModel(
 
     /** Slot linh thú phụ thuộc cảnh giới, mà cấp độ do CultivationViewModel giữ. */
     fun updatePetSlots(level: Int) {
-        _uiState.update { it.copy(petSlots = RealmSystem.petSlotsForLevel(level)) }
+        val slots = RealmSystem.petSlotsForLevel(level)
+        if (_uiState.value.petSlots == slots) return
+        _uiState.update { it.copy(petSlots = slots) }
     }
 
     // --- Thu Phục (tốn Bùa Thu Phục) ---
@@ -1121,15 +1177,13 @@ class MapViewModel(
 
     /** Ngũ hành/thiên thời/buff nằm ở CultivationViewModel, được đẩy sang đây từ CultivationScreen. */
     fun updateCombatContext(playerElement: QiType, weatherQi: QiType?, buffs: Set<BuffType>) {
-        _uiState.update {
-            it.copy(
-                combatContext = BattleCalculator.CombatContext(
-                    playerElement = playerElement,
-                    weatherQi = weatherQi,
-                    buffs = buffs
-                )
-            )
-        }
+        val next = BattleCalculator.CombatContext(
+            playerElement = playerElement,
+            weatherQi = weatherQi,
+            buffs = buffs
+        )
+        if (_uiState.value.combatContext == next) return
+        _uiState.update { it.copy(combatContext = next) }
     }
 
     private fun equippedPetDefs(): List<MonsterDefinition> =

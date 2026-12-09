@@ -22,14 +22,8 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
@@ -42,12 +36,10 @@ import com.badlogic.gdx.backends.android.AndroidFragmentApplication
 import com.example.howapp.data.BleManager
 import com.example.howapp.data.HealthManager
 import com.example.howapp.data.SyncWorker
-import com.example.howapp.gdx.LibGdxInitializer
 import com.example.howapp.ui.CultivationScreen
 import com.example.howapp.ui.theme.BgDark
 import com.example.howapp.viewmodel.CultivationViewModel
 import com.example.howapp.viewmodel.MapViewModel
-import kotlinx.coroutines.delay
 
 class MainActivity : FragmentActivity(), AndroidFragmentApplication.Callbacks {
     private var healthConnectStatus: Int = HealthConnectClient.SDK_UNAVAILABLE
@@ -71,7 +63,6 @@ class MainActivity : FragmentActivity(), AndroidFragmentApplication.Callbacks {
             }
         }
 
-        LibGdxInitializer.load()
         WindowCompat.setDecorFitsSystemWindows(window, false)
         window.decorView.post {
             WindowInsetsControllerCompat(window, window.decorView).let { controller ->
@@ -91,7 +82,7 @@ class MainActivity : FragmentActivity(), AndroidFragmentApplication.Callbacks {
 
         val sharedPrefs = getSharedPreferences("CultivationPrefs", Context.MODE_PRIVATE)
         val healthManager = HealthManager(healthConnectClient)
-        val bleManager = BleManager(this, bluetoothAdapter)
+        val bleManager = BleManager(applicationContext, bluetoothAdapter)
 
         setupBackgroundSync()
 
@@ -117,15 +108,6 @@ class MainActivity : FragmentActivity(), AndroidFragmentApplication.Callbacks {
         healthConnectStatus: Int
     ) {
         val context = LocalContext.current
-        val gdxWarningShown = remember { mutableStateOf(false) }
-
-        LaunchedEffect(Unit) {
-            delay(1500)
-            if (!gdxWarningShown.value && !LibGdxInitializer.isLoaded) {
-                Log.w("MainActivity", "LibGDX not loaded, app continues with shader fallback.")
-                gdxWarningShown.value = true
-            }
-        }
 
         val viewModel: CultivationViewModel = viewModel(
             factory = object : ViewModelProvider.Factory {

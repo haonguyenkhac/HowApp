@@ -82,6 +82,13 @@ fun LinhCanShaderVisualization(
         return
     }
 
+    val shader = remember { runCatching { RuntimeShader(QI_SHADER_SRC) }.getOrNull() }
+    val brush = remember(shader) { shader?.let { ShaderBrush(it) } }
+    if (shader == null || brush == null) {
+        Box(modifier.background(color.copy(alpha = 0.2f), CircleShape))
+        return
+    }
+
     val infiniteTransition = rememberInfiniteTransition(label = "ShaderTime")
     val time by infiniteTransition.animateFloat(
         initialValue = 0f, targetValue = 100f,
@@ -92,14 +99,13 @@ fun LinhCanShaderVisualization(
     Canvas(modifier) {
         if (size.width <= 0f || size.height <= 0f) return@Canvas
         runCatching {
-            val shader = RuntimeShader(QI_SHADER_SRC)
             shader.setFloatUniform("iResolution", size.width, size.height)
             shader.setFloatUniform("iTime", time)
             shader.setFloatUniform("iColor", color.red, color.green, color.blue, color.alpha)
             shader.setFloatUniform("iIntensity", intensity)
 
             drawRect(
-                brush = ShaderBrush(shader),
+                brush = brush,
                 size = size
             )
         }
@@ -459,7 +465,7 @@ fun TabTuiDo(
                 modifier = Modifier.fillMaxSize().padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                items(caughtPets) { pet ->
+                items(caughtPets, key = { it.uid }) { pet ->
                     val def = com.example.howapp.data.map.MonsterCatalog.byId(pet.monsterDefId)
                     Row(
                         Modifier.fillMaxWidth()

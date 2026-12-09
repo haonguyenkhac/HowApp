@@ -5,17 +5,17 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
@@ -45,13 +45,20 @@ fun MonsterVisual(
 ) {
     val context = LocalContext.current
 
-    // Quét assets lần đầu chạm tới. Rẻ và chỉ thật sự quét một lần.
-    LaunchedEffect(Unit) { SpriteRegistry.ensureScanned(context) }
-
-    val sheet = remember(defId, state) { SpriteRegistry.sheetFor(defId, state) }
-    val frames: List<ImageBitmap> = remember(sheet) {
-        sheet?.let { SpriteRegistry.framesFor(context, it) } ?: emptyList()
+    val frames by produceState<List<ImageBitmap>>(
+        initialValue = SpriteRegistry.sheetFor(defId, state)?.let { SpriteRegistry.cachedFramesFor(it) } ?: emptyList(),
+        key1 = defId,
+        key2 = state
+    ) {
+        SpriteRegistry.ensureScannedAsync(context)
+        val resolved = SpriteRegistry.sheetFor(defId, state)
+        value = if (resolved != null) {
+            SpriteRegistry.framesForAsync(context, resolved)
+        } else {
+            emptyList()
+        }
     }
+    val sheet = remember(defId, state, frames.size) { SpriteRegistry.sheetFor(defId, state) }
 
     if (frames.isEmpty()) {
         // Đường lùi: emoji. Đây là trạng thái mặc định của project cho tới khi có asset.

@@ -16,6 +16,7 @@ import java.time.Duration
 import java.time.Instant
 import java.time.LocalDateTime
 import java.time.Period
+import java.time.ZoneId
 import java.time.ZonedDateTime
 import java.time.temporal.ChronoUnit
 
@@ -40,9 +41,9 @@ class HealthManager(val healthConnectClient: HealthConnectClient?) {
         "android.permission.health.READ_HEALTH_DATA_HISTORY"
     )
 
-    suspend fun hasAllPermissions(): Boolean {
-        if (healthConnectClient == null) return false
-        return try {
+    suspend fun hasAllPermissions(): Boolean = withContext(Dispatchers.IO) {
+        if (healthConnectClient == null) return@withContext false
+        try {
             val granted = healthConnectClient.permissionController.getGrantedPermissions()
             granted.containsAll(healthPermissions)
         } catch (e: Exception) {
@@ -51,9 +52,9 @@ class HealthManager(val healthConnectClient: HealthConnectClient?) {
         }
     }
 
-    suspend fun fetchHealthData(): HealthDataResult? {
+    suspend fun fetchHealthData(): HealthDataResult? = withContext(Dispatchers.IO) {
         Log.d("HealthManager", "Bắt đầu fetchHealthData bằng Aggregation API...")
-        if (healthConnectClient == null) return null
+        if (healthConnectClient == null) return@withContext null
 
         try {
             val granted = healthConnectClient.permissionController.getGrantedPermissions()
@@ -166,7 +167,7 @@ class HealthManager(val healthConnectClient: HealthConnectClient?) {
             val restHRAvg = aggregateResponse?.get(RestingHeartRateRecord.BPM_AVG) ?: 0L
             val stress = if (restHRAvg > 80) (60..90).random() else if (restHRAvg > 0) (10..40).random() else 0
 
-            return HealthDataResult(
+            return@withContext HealthDataResult(
                 steps = steps,
                 heartRate = hrAvg,
                 heartRateMax = hrMax,
@@ -185,14 +186,15 @@ class HealthManager(val healthConnectClient: HealthConnectClient?) {
             )
         } catch (e: Exception) {
             Log.e("HealthManager", "Error aggregating data: ${e.message}")
-            return null
+            return@withContext null
         }
     }
 
-    suspend fun fetchHourlySteps(): List<HourlyStepsData> {
-        if (healthConnectClient == null) return emptyList()
+    suspend fun fetchHourlySteps(): List<HourlyStepsData> = withContext(Dispatchers.IO) {
+        if (healthConnectClient == null) return@withContext emptyList()
         try {
-            val startOfDay = ZonedDateTime.now().toLocalDate().atStartOfDay(ZonedDateTime.now().zone).toInstant()
+            val zone = ZonedDateTime.now().zone
+            val startOfDay = ZonedDateTime.now().toLocalDate().atStartOfDay(zone).toInstant()
             val now = Instant.now()
             
             val response = healthConnectClient.aggregateGroupByDuration(
@@ -203,46 +205,51 @@ class HealthManager(val healthConnectClient: HealthConnectClient?) {
                 )
             )
 
-            return response.map { bucket ->
+            response.map { bucket ->
                 val steps = bucket.result[StepsRecord.COUNT_TOTAL] ?: 0L
-                val hour = ZonedDateTime.ofInstant(bucket.startTime, ZonedDateTime.now().zone).hour
+                val hour = ZonedDateTime.ofInstant(bucket.startTime, zone).hour
                 HourlyStepsData(hour, steps.toInt())
             }
         } catch (e: Exception) {
             Log.e("HealthManager", "Error fetching hourly steps: ${e.message}")
-            return emptyList()
+            emptyList()
         }
     }
 
-    suspend fun fetchHourlySPO2(): List<HourlySPO2Data> {
-        if (healthConnectClient == null) return emptyList()
+    suspend fun fetchHourlySPO2(): List<HourlySPO2Data> = withContext(Dispatchers.IO) {
+        if (healthConnectClient == null) return@withContext emptyList()
         try {
-            val startTime = Instant.now().minus(24, ChronoUnit.HOURS)
+            val zone = ZoneId.systemDefault()
             val endTime = Instant.now()
-            val response = healthConnectClient.aggregateGroupByDuration(
-                AggregateGroupByDurationRequest(
-                    metrics = emptySet(),
-                    timeRangeFilter = TimeRangeFilter.between(startTime, endTime),
-                    timeRangeSlicer = Duration.ofHours(1)
+            val startTime = endTime.minus(24, ChronoUnit.HOURS)
+            val records = healthConnectClient.readRecords(
+                ReadRecordsRequest(
+                    OxygenSaturationRecord::class,
+                    timeRangeFilter = TimeRangeFilter.between(startTime, endTime)
                 )
-            )
+            ).records
 
-            return response.map { bucket ->
-                val hour = ZonedDateTime.ofInstant(bucket.startTime, ZonedDateTime.now().zone).hour
-                val records = healthConnectClient.readRecords(
-                    ReadRecordsRequest(OxygenSaturationRecord::class, timeRangeFilter = TimeRangeFilter.between(bucket.startTime, bucket.endTime))
-                ).records
-                val avgSPO2 = if (records.isNotEmpty()) records.map { it.percentage.value }.average().toInt() else 0
-                HourlySPO2Data(hour, avgSPO2)
+            val byHourBucket = records.groupBy {
+                ZonedDateTime.ofInstant(it.time, zone).truncatedTo(ChronoUnit.HOURS)
             }
+            val startHour = ZonedDateTime.ofInstant(startTime, zone).truncatedTo(ChronoUnit.HOURS)
+            val result = ArrayList<HourlySPO2Data>(24)
+            for (i in 0 until 24) {
+                val bucketTime = startHour.plusHours(i.toLong())
+                val list = byHourBucket[bucketTime]
+                val avgSPO2 = if (!list.isNullOrEmpty()) list.map { it.percentage.value }.average().toInt() else 0
+                result.add(HourlySPO2Data(bucketTime.hour, avgSPO2))
+            }
+            result
         } catch (e: Exception) {
-            return emptyList()
+            emptyList()
         }
     }
 
-    suspend fun fetchHourlyStress(): List<HourlyStressData> {
-        if (healthConnectClient == null) return emptyList()
+    suspend fun fetchHourlyStress(): List<HourlyStressData> = withContext(Dispatchers.IO) {
+        if (healthConnectClient == null) return@withContext emptyList()
         try {
+            val zone = ZonedDateTime.now().zone
             val startTime = Instant.now().minus(24, ChronoUnit.HOURS)
             val endTime = Instant.now()
             val response = healthConnectClient.aggregateGroupByDuration(
@@ -253,19 +260,19 @@ class HealthManager(val healthConnectClient: HealthConnectClient?) {
                 )
             )
 
-            return response.map { bucket ->
-                val hour = ZonedDateTime.ofInstant(bucket.startTime, ZonedDateTime.now().zone).hour
+            response.map { bucket ->
+                val hour = ZonedDateTime.ofInstant(bucket.startTime, zone).hour
                 val restHR = bucket.result[RestingHeartRateRecord.BPM_AVG] ?: 0L
                 val stress = if (restHR > 80) (60..90).random() else if (restHR > 0) (10..40).random() else 0
                 HourlyStressData(hour, stress)
             }
         } catch (e: Exception) {
-            return emptyList()
+            emptyList()
         }
     }
 
-    suspend fun fetchStepsByPeriod(startTime: LocalDateTime, endTime: LocalDateTime, period: Period): List<StatBucket> {
-        if (healthConnectClient == null) return emptyList()
+    suspend fun fetchStepsByPeriod(startTime: LocalDateTime, endTime: LocalDateTime, period: Period): List<StatBucket> = withContext(Dispatchers.IO) {
+        if (healthConnectClient == null) return@withContext emptyList()
         try {
             val response = healthConnectClient.aggregateGroupByPeriod(
                 AggregateGroupByPeriodRequest(
@@ -274,18 +281,18 @@ class HealthManager(val healthConnectClient: HealthConnectClient?) {
                     timeRangeSlicer = period
                 )
             )
-            return response.map { bucket ->
+            response.map { bucket ->
                 val label = if (period == Period.ofMonths(1)) "${bucket.startTime.monthValue}/${bucket.startTime.year}" 
                             else "${bucket.startTime.dayOfMonth}/${bucket.startTime.monthValue}"
                 StatBucket(label, (bucket.result[StepsRecord.COUNT_TOTAL] ?: 0L).toFloat())
             }
         } catch (e: Exception) {
-            return emptyList()
+            emptyList()
         }
     }
 
-    suspend fun fetchHeartRateByPeriod(startTime: LocalDateTime, endTime: LocalDateTime, period: Period): List<StatBucket> {
-        if (healthConnectClient == null) return emptyList()
+    suspend fun fetchHeartRateByPeriod(startTime: LocalDateTime, endTime: LocalDateTime, period: Period): List<StatBucket> = withContext(Dispatchers.IO) {
+        if (healthConnectClient == null) return@withContext emptyList()
         try {
             val response = healthConnectClient.aggregateGroupByPeriod(
                 AggregateGroupByPeriodRequest(
@@ -294,7 +301,7 @@ class HealthManager(val healthConnectClient: HealthConnectClient?) {
                     timeRangeSlicer = period
                 )
             )
-            return response.map { bucket ->
+            response.map { bucket ->
                 val label = if (period == Period.ofMonths(1)) "${bucket.startTime.monthValue}/${bucket.startTime.year}" 
                             else "${bucket.startTime.dayOfMonth}/${bucket.startTime.monthValue}"
                 StatBucket(
@@ -305,36 +312,46 @@ class HealthManager(val healthConnectClient: HealthConnectClient?) {
                 )
             }
         } catch (e: Exception) {
-            return emptyList()
+            emptyList()
         }
     }
 
-    suspend fun fetchSPO2ByPeriod(startTime: LocalDateTime, endTime: LocalDateTime, period: Period): List<StatBucket> {
-        if (healthConnectClient == null) return emptyList()
+    suspend fun fetchSPO2ByPeriod(startTime: LocalDateTime, endTime: LocalDateTime, period: Period): List<StatBucket> = withContext(Dispatchers.IO) {
+        if (healthConnectClient == null) return@withContext emptyList()
         try {
-            val response = healthConnectClient.aggregateGroupByPeriod(
-                AggregateGroupByPeriodRequest(
-                    metrics = emptySet(),
-                    timeRangeFilter = TimeRangeFilter.between(startTime, endTime),
-                    timeRangeSlicer = period
+            val zone = ZoneId.systemDefault()
+            val startInstant = startTime.atZone(zone).toInstant()
+            val endInstant = endTime.atZone(zone).toInstant()
+            val records = healthConnectClient.readRecords(
+                ReadRecordsRequest(
+                    OxygenSaturationRecord::class,
+                    timeRangeFilter = TimeRangeFilter.between(startInstant, endInstant)
                 )
-            )
-            return response.map { bucket ->
-                val label = if (period == Period.ofMonths(1)) "${bucket.startTime.monthValue}/${bucket.startTime.year}" 
-                            else "${bucket.startTime.dayOfMonth}/${bucket.startTime.monthValue}"
-                val records = healthConnectClient.readRecords(
-                    ReadRecordsRequest(OxygenSaturationRecord::class, timeRangeFilter = TimeRangeFilter.between(bucket.startTime, bucket.endTime))
-                ).records
-                val avg = if (records.isNotEmpty()) records.map { it.percentage.value }.average().toFloat() else 0f
-                StatBucket(label, avg)
+            ).records
+
+            val isMonthly = period == Period.ofMonths(1)
+            val grouped = records.groupBy { rec ->
+                val local = ZonedDateTime.ofInstant(rec.time, zone).toLocalDate()
+                if (isMonthly) "${local.monthValue}/${local.year}" else "${local.dayOfMonth}/${local.monthValue}"
             }
+
+            val buckets = mutableListOf<StatBucket>()
+            var cursor = startTime
+            while (cursor.isBefore(endTime)) {
+                val label = if (isMonthly) "${cursor.monthValue}/${cursor.year}" else "${cursor.dayOfMonth}/${cursor.monthValue}"
+                val list = grouped[label]
+                val avg = if (!list.isNullOrEmpty()) list.map { it.percentage.value }.average().toFloat() else 0f
+                buckets.add(StatBucket(label, avg))
+                cursor = cursor.plus(period)
+            }
+            buckets
         } catch (e: Exception) {
-            return emptyList()
+            emptyList()
         }
     }
 
-    suspend fun fetchStressByPeriod(startTime: LocalDateTime, endTime: LocalDateTime, period: Period): List<StatBucket> {
-        if (healthConnectClient == null) return emptyList()
+    suspend fun fetchStressByPeriod(startTime: LocalDateTime, endTime: LocalDateTime, period: Period): List<StatBucket> = withContext(Dispatchers.IO) {
+        if (healthConnectClient == null) return@withContext emptyList()
         try {
             val response = healthConnectClient.aggregateGroupByPeriod(
                 AggregateGroupByPeriodRequest(
@@ -343,7 +360,7 @@ class HealthManager(val healthConnectClient: HealthConnectClient?) {
                     timeRangeSlicer = period
                 )
             )
-            return response.map { bucket ->
+            response.map { bucket ->
                 val label = if (period == Period.ofMonths(1)) "${bucket.startTime.monthValue}/${bucket.startTime.year}" 
                             else "${bucket.startTime.dayOfMonth}/${bucket.startTime.monthValue}"
                 val restHR = bucket.result[RestingHeartRateRecord.BPM_AVG] ?: 0L
@@ -351,7 +368,7 @@ class HealthManager(val healthConnectClient: HealthConnectClient?) {
                 StatBucket(label, stress)
             }
         } catch (e: Exception) {
-            return emptyList()
+            emptyList()
         }
     }
 
@@ -443,8 +460,8 @@ class HealthManager(val healthConnectClient: HealthConnectClient?) {
         }
     }
 
-    suspend fun fetchSleepByPeriod(startTime: LocalDateTime, endTime: LocalDateTime, period: Period): List<StatBucket> {
-        if (healthConnectClient == null) return emptyList()
+    suspend fun fetchSleepByPeriod(startTime: LocalDateTime, endTime: LocalDateTime, period: Period): List<StatBucket> = withContext(Dispatchers.IO) {
+        if (healthConnectClient == null) return@withContext emptyList()
         try {
             val response = healthConnectClient.aggregateGroupByPeriod(
                 AggregateGroupByPeriodRequest(
@@ -453,18 +470,18 @@ class HealthManager(val healthConnectClient: HealthConnectClient?) {
                     timeRangeSlicer = period
                 )
             )
-            return response.map { bucket ->
+            response.map { bucket ->
                 val label = if (period == Period.ofMonths(1)) "${bucket.startTime.monthValue}/${bucket.startTime.year}" 
                             else "${bucket.startTime.dayOfMonth}/${bucket.startTime.monthValue}"
                 StatBucket(label, (bucket.result[SleepSessionRecord.SLEEP_DURATION_TOTAL]?.toMinutes() ?: 0L).toFloat())
             }
         } catch (e: Exception) {
-            return emptyList()
+            emptyList()
         }
     }
 
-    suspend fun fetchHistoricalSummary(days: Int): HealthDataResult? {
-        if (healthConnectClient == null) return null
+    suspend fun fetchHistoricalSummary(days: Int): HealthDataResult? = withContext(Dispatchers.IO) {
+        if (healthConnectClient == null) return@withContext null
         try {
             val startTime = Instant.now().minus(days.toLong(), ChronoUnit.DAYS)
             val endTime = Instant.now()
@@ -482,7 +499,7 @@ class HealthManager(val healthConnectClient: HealthConnectClient?) {
                 AggregateRequest(metrics = aggregateMetrics, timeRangeFilter = timeRange)
             )
 
-            return HealthDataResult(
+            HealthDataResult(
                 steps = response[StepsRecord.COUNT_TOTAL]?.toInt() ?: 0,
                 calories = response[TotalCaloriesBurnedRecord.ENERGY_TOTAL]?.inKilocalories?.toFloat() ?: 0f,
                 distance = response[DistanceRecord.DISTANCE_TOTAL]?.inMeters ?: 0.0,
@@ -498,7 +515,7 @@ class HealthManager(val healthConnectClient: HealthConnectClient?) {
             )
         } catch (e: Exception) {
             Log.e("HealthManager", "Error fetching historical data: ${e.message}")
-            return null
+            null
         }
     }
 }

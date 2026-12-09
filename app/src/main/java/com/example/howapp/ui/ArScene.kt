@@ -95,13 +95,10 @@ fun rememberArAnchor(orientation: ArOrientationState): ArAnchor {
 }
 
 @Composable
-fun rememberArOrientation(): ArOrientationState {
+fun rememberArOrientationTracker(): ArOrientationTracker {
     val context = LocalContext.current
-    val state = remember { ArOrientationState() }
     val tracker = remember { ArOrientationTracker(context) }
 
-    // App không khoá hướng màn hình, nên phải bù trục theo hướng thật của màn hình;
-    // thiếu bước này thì cầm ngang máy sẽ ra azimuth/pitch sai hoàn toàn.
     val configuration = LocalConfiguration.current
     val displayRotation = remember(configuration) {
         runCatching { ContextCompat.getDisplayOrDefault(context).rotation }.getOrDefault(Surface.ROTATION_0)
@@ -109,12 +106,20 @@ fun rememberArOrientation(): ArOrientationState {
 
     DisposableEffect(displayRotation) {
         tracker.displayRotation = displayRotation
-        state.isSupported = tracker.isSupported
         tracker.start()
         onDispose { tracker.stop() }
     }
 
-    LaunchedEffect(Unit) {
+    return tracker
+}
+
+@Composable
+fun rememberArOrientation(): ArOrientationState {
+    val state = remember { ArOrientationState() }
+    val tracker = rememberArOrientationTracker()
+
+    LaunchedEffect(tracker) {
+        state.isSupported = tracker.isSupported
         while (true) {
             state.azimuthDeg = tracker.azimuthDeg
             state.pitchDeg = tracker.pitchDeg

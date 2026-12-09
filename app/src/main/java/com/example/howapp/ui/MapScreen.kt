@@ -3,6 +3,7 @@ package com.example.howapp.ui
 import android.content.Context
 import android.location.Location
 import android.view.MotionEvent
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -84,8 +85,8 @@ import kotlin.math.abs
 private const val RADAR_RANGE_METERS = 300.0
 private val DEFAULT_FALLBACK_LOCATION = GeoPoint(21.0285, 105.8542)
 
-/** Hệ số nội suy mỗi frame (~60fps): vị trí hiển thị đuổi theo fix GPS trong khoảng 200ms. */
-private const val POSITION_LERP_ALPHA = 0.12
+/** Hệ số nội suy mỗi frame (~30fps): vị trí hiển thị đuổi theo fix GPS trong khoảng 200ms. */
+private const val POSITION_LERP_ALPHA = 0.22
 /** Lệch quá ~200m thì gán thẳng thay vì trượt — tìm địa danh, Thần Hành, hoặc fix đầu tiên. */
 private const val POSITION_SNAP_DEG = 0.002
 private const val POSITION_EPSILON_DEG = 1e-7
@@ -153,10 +154,10 @@ fun MapScreen(mapViewModel: MapViewModel, stats: PlayerBattleStats) {
     val playerMarkerRef = remember { mutableStateOf<Marker?>(null) }
     val spawnMarkers = remember { mutableListOf<Marker>() }
     var mapSkin by remember { mutableStateOf(MapSkin.LINH_GIOI) }
+    val isProgrammaticCameraMove = remember { booleanArrayOf(false) }
 
-    // La bàn: dùng lại đúng bộ cảm biến hướng của Cảnh Giới AR để quay bản đồ theo hướng
-    // Đạo Hữu đang nhìn, giống Pokémon GO. Đã lọc nhiễu sẵn trong ArOrientationTracker.
-    val orientation = rememberArOrientation()
+    // La bàn: đọc trực tiếp từ tracker trong vòng lặp frame để tránh recompose toàn màn hình 30fps.
+    val orientationTracker = rememberArOrientationTracker()
 
     // Bản đồ mở → định vị chính xác cao 1Hz; rời bản đồ → về chế độ tiết kiệm pin.
     DisposableEffect(Unit) {
@@ -173,15 +174,22 @@ fun MapScreen(mapViewModel: MapViewModel, stats: PlayerBattleStats) {
             when (event) {
                 Lifecycle.Event.ON_RESUME -> {
                     val state = latestUiState
-                    mapViewRef?.onResume()
-                    val targetCenter = if (state.followMode) {
-                        state.mapCameraTarget ?: state.simulatedLocation ?: state.currentLocation ?: state.mapCameraCenter ?: DEFAULT_FALLBACK_LOCATION
-                    } else {
-                        state.mapCameraCenter ?: state.simulatedLocation ?: state.currentLocation ?: DEFAULT_FALLBACK_LOCATION
+                    mapViewRef?.let { map ->
+                        map.onResume()
+                        val targetCenter = if (state.followMode) {
+                            state.mapCameraTarget ?: state.simulatedLocation ?: state.currentLocation ?: state.mapCameraCenter ?: DEFAULT_FALLBACK_LOCATION
+                        } else {
+                            state.mapCameraCenter ?: state.simulatedLocation ?: state.currentLocation ?: DEFAULT_FALLBACK_LOCATION
+                        }
+                        isProgrammaticCameraMove[0] = true
+                        try {
+                            map.controller.setZoom(state.mapZoomLevel)
+                            map.controller.setCenter(targetCenter)
+                        } finally {
+                            isProgrammaticCameraMove[0] = false
+                        }
+                        map.invalidate()
                     }
-                    mapViewRef?.controller?.setZoom(state.mapZoomLevel)
-                    mapViewRef?.controller?.setCenter(targetCenter)
-                    mapViewRef?.invalidate()
                 }
                 Lifecycle.Event.ON_PAUSE -> {
                     mapViewRef?.let { map ->
@@ -206,38 +214,60 @@ fun MapScreen(mapViewModel: MapViewModel, stats: PlayerBattleStats) {
     val accuracyMeters by rememberUpdatedState(mapUiState.locationAccuracyMeters)
     val followMode by rememberUpdatedState(mapUiState.followMode)
 
-    val heading by rememberUpdatedState(orientation.azimuthDeg)
-    val hasHeading by rememberUpdatedState(orientation.hasReading)
-
-    // Nội suy vị trí + xung radar ở ~60fps khi màn hình đang hoạt động và đang dùng bản đồ 2D.
+    // Nội suy vị trí + xung radar ở ~30fps khi màn hình đang hoạt động và đang dùng bản đồ 2D.
     LaunchedEffect(lifecycleOwner, mapUiState.map3dEnabled) {
         if (mapUiState.map3dEnabled) return@LaunchedEffect
         lifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            var lastCenteredPos: GeoPoint? = null
+            var lastFollowMode = followMode
             while (true) {
-                tracker.step(targetLocation)
-                pulseOverlay.phase = (pulseOverlay.phase + 0.012f) % 1f
+                val moved = tracker.step(targetLocation)
+                pulseOverlay.phase = (pulseOverlay.phase + 0.024f) % 1f
                 pulseOverlay.center = tracker.displayed
                 pulseOverlay.accuracyMeters = accuracyMeters
 
-                tracker.displayed?.let { shown ->
-                    playerMarkerRef.value?.position = shown
-                    if (followMode) mapViewRef?.controller?.setCenter(shown)
+                val shown = tracker.displayed
+                if (shown != null) {
+                    if (moved) {
+                        playerMarkerRef.value?.position = shown
+                    }
+                    val needCenter = followMode && (
+                        moved ||
+                            !lastFollowMode ||
+                            lastCenteredPos == null ||
+                            abs(shown.latitude - lastCenteredPos.latitude) > POSITION_EPSILON_DEG ||
+                            abs(shown.longitude - lastCenteredPos.longitude) > POSITION_EPSILON_DEG
+                        )
+                    if (needCenter) {
+                        mapViewRef?.let { map ->
+                            isProgrammaticCameraMove[0] = true
+                            try {
+                                map.controller.setCenter(shown)
+                            } finally {
+                                isProgrammaticCameraMove[0] = false
+                            }
+                            lastCenteredPos = shown
+                        }
+                    }
                 }
+                lastFollowMode = followMode
 
-                // Bản đồ quay theo hướng đang nhìn chỉ khi đang bám theo Đạo Hữu. Lúc người chơi
-                // tự kéo bản đồ đi xem chỗ khác thì giữ hướng Bắc, nếu không sẽ chóng mặt.
                 mapViewRef?.let { map ->
+                    val heading = orientationTracker.azimuthDeg
+                    val hasHeading = orientationTracker.hasReading
                     if (followMode && hasHeading && heading.isFinite()) {
-                        map.mapOrientation = -heading
-                        // Marker quay ngược lại để nêm chỉ hướng luôn trỏ đúng phía đang nhìn.
-                        playerMarkerRef.value?.rotation = heading
+                        val targetOrientation = -heading
+                        if (abs(targetOrientation - map.mapOrientation) > 0.4f) {
+                            map.mapOrientation = targetOrientation
+                            playerMarkerRef.value?.rotation = heading
+                        }
                     } else if (map.mapOrientation != 0f) {
                         map.mapOrientation = 0f
                         playerMarkerRef.value?.rotation = 0f
                     }
                     map.invalidate()
                 }
-                delay(16)
+                delay(33)
             }
         }
     }
@@ -247,7 +277,14 @@ fun MapScreen(mapViewModel: MapViewModel, stats: PlayerBattleStats) {
         mapUiState.mapCameraTarget?.let { target ->
             tracker.step(target)
             playerMarkerRef.value?.position = target
-            mapViewRef?.controller?.animateTo(target)
+            mapViewRef?.let { map ->
+                isProgrammaticCameraMove[0] = true
+                try {
+                    map.controller.animateTo(target)
+                } finally {
+                    isProgrammaticCameraMove[0] = false
+                }
+            }
         }
     }
 
@@ -300,12 +337,13 @@ fun MapScreen(mapViewModel: MapViewModel, stats: PlayerBattleStats) {
         if (mapUiState.map3dEnabled) {
             Map3DLayer(
                 playerLocation = mapUiState.currentLocation,
-                heading = orientation.azimuthDeg,
+                heading = 0f,
                 spawns = spawnsInRadar,
                 worldMapData = mapUiState.worldMapData,
                 isLoadingGeometry = mapUiState.isLoadingWorldGeometry,
                 onSpawnTapped = { mapViewModel.onEntityTapped(it, stats) },
-                modifier = Modifier.fillMaxSize()
+                modifier = Modifier.fillMaxSize(),
+                azimuthProvider = { orientationTracker.azimuthDeg }
             )
         } else {
         AndroidView(
@@ -326,8 +364,13 @@ fun MapScreen(mapViewModel: MapViewModel, stats: PlayerBattleStats) {
                     } else {
                         mapUiState.mapCameraCenter ?: mapUiState.simulatedLocation ?: mapUiState.currentLocation ?: DEFAULT_FALLBACK_LOCATION
                     }
-                    controller.setZoom(restoredZoom)
-                    controller.setCenter(restoredCenter)
+                    isProgrammaticCameraMove[0] = true
+                    try {
+                        controller.setZoom(restoredZoom)
+                        controller.setCenter(restoredCenter)
+                    } finally {
+                        isProgrammaticCameraMove[0] = false
+                    }
                     tracker.step(restoredCenter)
 
                     overlays.add(pulseOverlay)
@@ -345,17 +388,18 @@ fun MapScreen(mapViewModel: MapViewModel, stats: PlayerBattleStats) {
 
                     applyMapSkin(this, MapSkin.LINH_GIOI)
 
-                    // Lắng nghe sự kiện di chuyển và thu phóng để lưu trữ trạng thái camera vào ViewModel
-                    // Không tắt followMode tại đây vì controller.setCenter/animateTo cũng phát ScrollEvent;
-                    // thao tác kéo tay đã xử lý tắt followMode trong setOnTouchListener.
+                    // Lắng nghe sự kiện di chuyển và thu phóng để lưu trữ trạng thái camera vào ViewModel.
+                    // Bỏ qua khi đang dịch chuyển bằng code để tránh vòng lặp StateFlow <-> MapView.
                     addMapListener(object : MapListener {
                         override fun onScroll(event: ScrollEvent?): Boolean {
+                            if (isProgrammaticCameraMove[0]) return false
                             val center = mapCenter?.let { GeoPoint(it.latitude, it.longitude) } ?: return false
                             mapViewModel.updateCameraPosition(center, zoomLevelDouble, userInitiated = false)
                             return false
                         }
 
                         override fun onZoom(event: ZoomEvent?): Boolean {
+                            if (isProgrammaticCameraMove[0]) return false
                             val center = mapCenter?.let { GeoPoint(it.latitude, it.longitude) } ?: return false
                             val zoom = event?.zoomLevel ?: zoomLevelDouble
                             mapViewModel.updateCameraPosition(center, zoom, userInitiated = false)
@@ -374,12 +418,7 @@ fun MapScreen(mapViewModel: MapViewModel, stats: PlayerBattleStats) {
                     post { invalidate() }
                 }
             },
-            update = { mapView ->
-                val targetLoc = mapUiState.mapCameraTarget ?: mapUiState.simulatedLocation ?: mapUiState.currentLocation
-                if (targetLoc != null && mapUiState.followMode) {
-                    mapView.controller.setCenter(targetLoc)
-                }
-            },
+            update = { _ -> },
             onRelease = { mapView ->
                 runCatching {
                     val currentCenter = mapView.mapCenter?.let { GeoPoint(it.latitude, it.longitude) }
@@ -670,6 +709,7 @@ fun MapScreen(mapViewModel: MapViewModel, stats: PlayerBattleStats) {
         }
 
         if (mapUiState.showCaptureDialog) {
+            BackHandler { mapViewModel.dismissCaptureDialog() }
             val spawn = mapUiState.nearbySpawns.firstOrNull { it.spawnId == mapUiState.selectedSpawnId }
             if (spawn != null) {
                 CaptureDialog(
@@ -685,6 +725,7 @@ fun MapScreen(mapViewModel: MapViewModel, stats: PlayerBattleStats) {
         }
 
         mapUiState.resourceRewardSpawnId?.let { spawnId ->
+            BackHandler { mapViewModel.dismissResourceReward() }
             val spawn = mapUiState.nearbySpawns.firstOrNull { it.spawnId == spawnId }
             if (spawn != null) {
                 ResourceRewardDialog(
@@ -697,6 +738,10 @@ fun MapScreen(mapViewModel: MapViewModel, stats: PlayerBattleStats) {
         }
 
         mapUiState.battleState?.let { battle ->
+            BackHandler {
+                if (battle.outcome != null) mapViewModel.dismissBattleResult()
+                else mapViewModel.fleeBattle()
+            }
             if (battle.arMode) {
                 ArBattleScreen(
                     battle = battle,

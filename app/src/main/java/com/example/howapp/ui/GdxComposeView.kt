@@ -61,33 +61,40 @@ class GdxHostFragment : AndroidFragmentApplication() {
         try {
             var clazz: Class<*>? = g.javaClass
             var pauseField: java.lang.reflect.Field? = null
+            var destroyField: java.lang.reflect.Field? = null
+            var resumeField: java.lang.reflect.Field? = null
             var synchField: java.lang.reflect.Field? = null
 
             while (clazz != null && clazz != Any::class.java) {
                 if (pauseField == null) {
-                    try {
-                        pauseField = clazz.getDeclaredField("pause").apply { isAccessible = true }
-                    } catch (_: Throwable) {}
+                    try { pauseField = clazz.getDeclaredField("pause").apply { isAccessible = true } } catch (_: Throwable) {}
+                }
+                if (destroyField == null) {
+                    try { destroyField = clazz.getDeclaredField("destroy").apply { isAccessible = true } } catch (_: Throwable) {}
+                }
+                if (resumeField == null) {
+                    try { resumeField = clazz.getDeclaredField("resume").apply { isAccessible = true } } catch (_: Throwable) {}
                 }
                 if (synchField == null) {
-                    try {
-                        synchField = clazz.getDeclaredField("synch").apply { isAccessible = true }
-                    } catch (_: Throwable) {}
+                    try { synchField = clazz.getDeclaredField("synch").apply { isAccessible = true } } catch (_: Throwable) {}
                 }
                 clazz = clazz.superclass
             }
 
-            if (synchField != null && pauseField != null) {
+            if (synchField != null) {
                 val synchObj = synchField.get(g)
                 if (synchObj != null) {
                     synchronized(synchObj) {
-                        pauseField.setBoolean(g, false)
+                        pauseField?.setBoolean(g, false)
+                        destroyField?.setBoolean(g, false)
+                        resumeField?.setBoolean(g, false)
+                        @Suppress("PLATFORM_CLASS_MAPPED_TO_KOTLIN")
                         (synchObj as java.lang.Object).notifyAll()
                     }
                 }
             }
-        } catch (t: Throwable) {
-            // Ignore reflection issues during pause
+        } catch (_: Throwable) {
+            // Ignore reflection issues during teardown
         }
     }
 
@@ -104,9 +111,9 @@ class GdxHostFragment : AndroidFragmentApplication() {
         val active = java.util.concurrent.atomic.AtomicBoolean(true)
         val unblocker = Thread {
             var attempts = 0
-            while (active.get() && attempts < 50) {
+            while (active.get() && attempts < 200) {
                 try {
-                    Thread.sleep(15)
+                    Thread.sleep(20)
                     unblockGraphicsPause()
                 } catch (_: Throwable) {}
                 attempts++

@@ -109,6 +109,7 @@ class LocationTrackingService : Service() {
 
     private lateinit var fusedClient: FusedLocationProviderClient
     private var callback: LocationCallback? = null
+    private var activeMode: TrackingMode? = null
 
     override fun onCreate() {
         super.onCreate()
@@ -155,10 +156,15 @@ class LocationTrackingService : Service() {
             return false
         }
 
+        val desiredMode = _trackingMode.value
+        if (callback != null && activeMode == desiredMode) {
+            return true
+        }
+
         // Đăng ký lại từ đầu để đổi chế độ có hiệu lực ngay.
         stopTracking()
 
-        val request = when (_trackingMode.value) {
+        val request = when (desiredMode) {
             TrackingMode.PRECISE ->
                 LocationRequest.Builder(Priority.PRIORITY_HIGH_ACCURACY, PRECISE_INTERVAL_MS)
                     .setMinUpdateIntervalMillis(PRECISE_MIN_INTERVAL_MS)
@@ -178,10 +184,12 @@ class LocationTrackingService : Service() {
             }
         }
         callback = locationCallback
+        activeMode = desiredMode
         try {
             fusedClient.requestLocationUpdates(request, locationCallback, mainLooper)
         } catch (e: SecurityException) {
             Log.w("LocationTrackingService", "Missing permission for requestLocationUpdates", e)
+            stopTracking()
             stopSelf()
             return false
         } catch (e: Exception) {
@@ -195,6 +203,7 @@ class LocationTrackingService : Service() {
             runCatching { fusedClient.removeLocationUpdates(cb) }
         }
         callback = null
+        activeMode = null
     }
 
     override fun onDestroy() {

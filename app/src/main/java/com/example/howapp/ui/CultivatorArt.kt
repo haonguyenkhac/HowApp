@@ -8,10 +8,11 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.shape.CircleShape
+import android.content.Context
+import android.graphics.BitmapFactory
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.remember
+import androidx.compose.runtime.produceState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -20,9 +21,11 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
@@ -30,13 +33,15 @@ import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
 import com.example.howapp.R
 import com.example.howapp.data.CultivationPath
 import com.example.howapp.ui.sprite.MonsterVisual
 import com.example.howapp.ui.sprite.SpriteRegistry
 import com.example.howapp.ui.sprite.SpriteState
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.cos
 import kotlin.math.sin
 
@@ -129,6 +134,21 @@ private fun spriteIdFor(path: CultivationPath): String = when (path) {
     CultivationPath.CHAOS -> "cultivator_chaos"
 }
 
+private val cultivatorPortraitCache = ConcurrentHashMap<Int, ImageBitmap>()
+
+private suspend fun loadCultivatorPortrait(context: Context, resId: Int): ImageBitmap? {
+    cultivatorPortraitCache[resId]?.let { return it }
+    return withContext(Dispatchers.IO) {
+        cultivatorPortraitCache[resId]?.let { return@withContext it }
+        runCatching {
+            val opts = BitmapFactory.Options().apply { inSampleSize = 2 }
+            BitmapFactory.decodeResource(context.resources, resId, opts)?.asImageBitmap()
+        }.getOrNull()?.also { bmp ->
+            cultivatorPortraitCache[resId] = bmp
+        }
+    }
+}
+
 @Composable
 fun CultivatorFigure(
     path: CultivationPath,
@@ -139,9 +159,13 @@ fun CultivatorFigure(
     val context = LocalContext.current
     val spriteId = spriteIdFor(path)
 
-    // Có tranh vẽ sprite sheet thì dùng sprite
-    LaunchedEffect(Unit) { SpriteRegistry.ensureScanned(context) }
-    val hasArt = remember(spriteId) { SpriteRegistry.hasSprite(spriteId, SpriteState.IDLE) }
+    val hasArt by produceState(
+        initialValue = SpriteRegistry.hasSprite(spriteId, SpriteState.IDLE),
+        key1 = spriteId
+    ) {
+        SpriteRegistry.ensureScannedAsync(context)
+        value = SpriteRegistry.hasSprite(spriteId, SpriteState.IDLE)
+    }
 
     val transition = rememberInfiniteTransition(label = "Cultivator")
 
@@ -173,6 +197,16 @@ fun CultivatorFigure(
         CultivationPath.CHAOS -> R.drawable.img_cultivator_chaos
     }
 
+    val portraitBitmap by produceState(
+        initialValue = cultivatorPortraitCache[imageRes],
+        key1 = imageRes,
+        key2 = hasArt
+    ) {
+        if (!hasArt && value == null) {
+            value = loadCultivatorPortrait(context, imageRes)
+        }
+    }
+
     Box(modifier, contentAlignment = Alignment.Center) {
         // Hào quang năng lượng phía sau
         Canvas(Modifier.fillMaxSize()) {
@@ -202,16 +236,27 @@ fun CultivatorFigure(
                     modifier = Modifier.fillMaxSize()
                 )
             } else {
-                Image(
-                    painter = painterResource(id = imageRes),
-                    contentDescription = "Chân Thân Tu Sĩ ${path.name}",
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .clip(CircleShape)
-                        .border(2.dp, art.accent.copy(alpha = 0.7f), CircleShape)
-                        .background(Color.Black.copy(alpha = 0.25f)),
-                    contentScale = ContentScale.Crop
-                )
+                val bmp = portraitBitmap
+                if (bmp != null) {
+                    Image(
+                        bitmap = bmp,
+                        contentDescription = "Chân Thân Tu Sĩ ${path.name}",
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .clip(CircleShape)
+                            .border(2.dp, art.accent.copy(alpha = 0.7f), CircleShape)
+                            .background(Color.Black.copy(alpha = 0.25f)),
+                        contentScale = ContentScale.Crop
+                    )
+                } else {
+                    Box(
+                        Modifier
+                            .fillMaxSize()
+                            .clip(CircleShape)
+                            .border(2.dp, art.accent.copy(alpha = 0.7f), CircleShape)
+                            .background(Color.Black.copy(alpha = 0.25f))
+                    )
+                }
             }
         }
 

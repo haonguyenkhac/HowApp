@@ -224,16 +224,19 @@ fun EquipmentShopDialog(
             }
         },
         text = {
-            LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            LazyColumn(
+                modifier = Modifier.fillMaxWidth().heightIn(max = 380.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
                 EquipmentSlot.entries.forEach { slot ->
-                    item {
+                    item(key = "header_${slot.name}") {
                         Text(
                             "${slot.emoji} ${slot.displayName}",
                             color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold,
                             modifier = Modifier.padding(top = 4.dp)
                         )
                     }
-                    items(EquipmentCatalog.forSlot(slot)) { def ->
+                    items(EquipmentCatalog.forSlot(slot), key = { it.id }) { def ->
                         ShopRow(def, linhThach, playerLevel, onBuy)
                     }
                 }

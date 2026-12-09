@@ -17,6 +17,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -28,15 +30,27 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
-import coil.request.ImageRequest
 import com.example.howapp.data.CultivationPath
 import com.example.howapp.data.QiType
 import com.example.howapp.data.WeatherInfo
 import com.example.howapp.data.WeatherType
-import com.example.howapp.gdx.CultivationGdxRenderer
 import com.example.howapp.ui.theme.*
 import com.example.howapp.utils.RealmSystem
 import java.util.Locale
+import kotlin.math.PI
+import kotlin.math.cos
+import kotlin.math.sin
+import kotlin.random.Random
+
+private class OrbitParticleSeed(rng: Random) {
+    val baseAngle: Float = rng.nextFloat() * (2f * PI.toFloat())
+    val baseOrbitRatio: Float = 0.22f + rng.nextFloat() * 0.66f
+    val tiltRatio: Float = 0.72f + rng.nextFloat() * 0.56f
+    val radiusPx: Float = 1.6f + rng.nextFloat() * 2.8f
+    val baseAlpha: Float = 0.2f + rng.nextFloat() * 0.65f
+    val angularSpeed: Float = 0.5f + rng.nextFloat() * 1.7f
+    val phase: Float = rng.nextFloat() * (2f * PI.toFloat())
+}
 
 @Composable
 fun LinhCanGdxVisualization(
@@ -51,23 +65,121 @@ fun LinhCanGdxVisualization(
         CultivationPath.CHAOS -> ChaosColor
     }
 
-    val gdxColor = remember(themeColor) {
-        com.badlogic.gdx.graphics.Color(themeColor.red, themeColor.green, themeColor.blue, themeColor.alpha)
+    val particles = remember {
+        val rng = Random(level.toLong() * 31L + 7919L)
+        List(90) { OrbitParticleSeed(rng) }
     }
 
-    val renderer = remember { CultivationGdxRenderer(level, isSyncing, gdxColor) }
+    val transition = rememberInfiniteTransition(label = "LinhCanAura")
+    val phase by transition.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = if (isSyncing) 4500 else 16000, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "phase"
+    )
+    val corePulse by transition.animateFloat(
+        initialValue = 0.92f,
+        targetValue = 1.08f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = if (isSyncing) 800 else 2200, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "corePulse"
+    )
 
-    // Update renderer properties when state changes
-    LaunchedEffect(isSyncing, level, gdxColor) {
-        renderer.isSyncing = isSyncing
-        renderer.level = level
-        renderer.themeColor = gdxColor
-    }
+    Canvas(modifier = modifier) {
+        val w = size.width
+        val h = size.height
+        val minDim = size.minDimension
+        if (w <= 0f || h <= 0f || minDim <= 0f) return@Canvas
 
-    Box(modifier = modifier) {
-        GdxComposeView(
-            listener = renderer,
-            modifier = Modifier.fillMaxSize()
+        val centerX = w * 0.5f
+        val centerY = h * 0.5f
+        val center = Offset(centerX, centerY)
+        val maxOrbit = minDim * 0.45f
+        val timeRad = phase * 2f * PI.toFloat()
+
+        // Central subtle energy aura
+        val coreRadius = (minDim * 0.14f) * corePulse
+        drawCircle(
+            color = themeColor.copy(alpha = 0.12f),
+            radius = coreRadius * 1.4f,
+            center = center
+        )
+        drawCircle(
+            color = themeColor.copy(alpha = 0.06f),
+            radius = coreRadius,
+            center = center
+        )
+
+        // Expanding shockwaves while cultivating/syncing
+        if (isSyncing) {
+            val shockMaxR = minDim * 0.48f
+            for (i in 0..2) {
+                val p = (phase * 2f + i / 3f) % 1f
+                val swR = p * shockMaxR
+                val swAlpha = ((1f - p) * 0.25f).coerceIn(0f, 0.25f)
+                drawCircle(
+                    color = themeColor.copy(alpha = swAlpha),
+                    radius = swR,
+                    center = center,
+                    style = Stroke(width = 2.dp.toPx())
+                )
+            }
+        }
+
+        // Orbiting Qi particles
+        val speedBoost = if (isSyncing) 4f else 1f
+        particles.forEach { p ->
+            val angle = p.baseAngle + timeRad * p.angularSpeed * speedBoost
+            val orbitFactor = if (isSyncing) {
+                val inward = ((p.baseOrbitRatio - phase * 0.85f) % 0.88f + 0.88f) % 0.88f
+                0.08f + inward
+            } else {
+                p.baseOrbitRatio
+            }
+            val r = maxOrbit * orbitFactor
+            val px = centerX + cos(angle) * r
+            val py = centerY + sin(angle) * r * p.tiltRatio
+            val alpha = (p.baseAlpha * (0.6f + sin(timeRad * 2f + p.phase) * 0.4f)).coerceIn(0.05f, 0.95f)
+            drawCircle(
+                color = themeColor.copy(alpha = alpha),
+                radius = p.radiusPx,
+                center = Offset(px, py)
+            )
+            if (isSyncing) {
+                drawCircle(
+                    color = Color.White.copy(alpha = alpha * 0.45f),
+                    radius = p.radiusPx * 0.6f,
+                    center = Offset(centerX + (px - centerX) * 0.92f, centerY + (py - centerY) * 0.92f)
+                )
+            }
+        }
+
+        // Two outer rotating Qi arcs
+        val ringRotation = phase * 360f
+        val r1 = minDim * 0.34f
+        drawArc(
+            color = themeColor.copy(alpha = 0.35f),
+            startAngle = ringRotation,
+            sweepAngle = 240f,
+            useCenter = false,
+            topLeft = Offset(centerX - r1, centerY - r1),
+            size = Size(r1 * 2f, r1 * 2f),
+            style = Stroke(width = 1.5.dp.toPx(), cap = StrokeCap.Round)
+        )
+        val r2 = minDim * 0.40f
+        drawArc(
+            color = themeColor.copy(alpha = 0.2f),
+            startAngle = -ringRotation * 1.2f,
+            sweepAngle = 180f,
+            useCenter = false,
+            topLeft = Offset(centerX - r2, centerY - r2),
+            size = Size(r2 * 2f, r2 * 2f),
+            style = Stroke(width = 1.5.dp.toPx(), cap = StrokeCap.Round)
         )
     }
 }
@@ -245,15 +357,11 @@ fun LinhCanVisualization(
     path: CultivationPath = CultivationPath.ORTHODOX,
     onSyncClick: () -> Unit
 ) {
-    val context = LocalContext.current
-    
     val themeColor = when(path) {
         CultivationPath.ORTHODOX -> OrthodoxColor
         CultivationPath.DEMONIC -> DemonicColor
         CultivationPath.CHAOS -> ChaosColor
     }
-
-    val isGdxReady = remember { com.example.howapp.gdx.LibGdxInitializer.isLoaded }
 
     val progressTarget = if (expGoal <= 0 || !exp.toFloat().isFinite()) {
         0f
@@ -292,9 +400,7 @@ fun LinhCanVisualization(
                 color = themeColor
             )
 
-            if (isGdxReady) {
-                LinhCanGdxVisualization(isSyncing, level, path, Modifier.matchParentSize())
-            }
+            LinhCanGdxVisualization(isSyncing, level, path, Modifier.matchParentSize())
 
             Starfield(Modifier.fillMaxSize())
             AscendingQiWisps(Modifier.fillMaxSize(), color = themeColor, isSyncing = isSyncing)

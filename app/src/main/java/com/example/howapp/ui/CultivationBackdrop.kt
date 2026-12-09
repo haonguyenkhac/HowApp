@@ -122,7 +122,12 @@ fun CultivationBackdrop(
 
     // Sinh một lần, giữ nguyên suốt vòng đời — hoa và núi không được nhảy chỗ mỗi frame.
     val petals = remember { List(18) { PetalSeed(Random(4700 + it)) } }
-    val ridgeSeeds = remember { listOf(Random(11), Random(22), Random(33)) }
+    val ridgePeaksList = remember {
+        listOf(Random(11), Random(22), Random(33)).map { rng ->
+            List(7) { 0.45f + rng.nextFloat() * 0.55f }
+        }
+    }
+    val ridgePath = remember { Path() }
 
     Canvas(modifier.fillMaxSize()) {
         val w = size.width
@@ -161,11 +166,11 @@ fun CultivationBackdrop(
 
         // --- Ba dãy núi: xa mờ trôi chậm, gần đậm trôi nhanh ---
         drawRidge(palette.ridgeFar, w, h, baseY = h * 0.62f, amplitude = h * 0.13f,
-            drift = driftFar, seed = ridgeSeeds[0], sharpness = palette.ridgeSharpness, alpha = 0.55f)
+            drift = driftFar, peaks = ridgePeaksList[0], path = ridgePath, sharpness = palette.ridgeSharpness, alpha = 0.55f)
         drawRidge(palette.ridgeMid, w, h, baseY = h * 0.74f, amplitude = h * 0.11f,
-            drift = driftMid, seed = ridgeSeeds[1], sharpness = palette.ridgeSharpness, alpha = 0.8f)
+            drift = driftMid, peaks = ridgePeaksList[1], path = ridgePath, sharpness = palette.ridgeSharpness, alpha = 0.8f)
         drawRidge(palette.ridgeNear, w, h, baseY = h * 0.87f, amplitude = h * 0.08f,
-            drift = driftNear, seed = ridgeSeeds[2], sharpness = palette.ridgeSharpness, alpha = 1f)
+            drift = driftNear, peaks = ridgePeaksList[2], path = ridgePath, sharpness = palette.ridgeSharpness, alpha = 1f)
 
         // --- Sương chân núi: dải mờ nằm ngang, phồng xẹp theo nhịp thở ---
         drawRect(
@@ -205,52 +210,38 @@ private fun DrawScope.drawRidge(
     baseY: Float,
     amplitude: Float,
     drift: Float,
-    seed: Random,
+    peaks: List<Float>,
+    path: Path,
     sharpness: Float,
     alpha: Float
 ) {
-    val peakCount = 7
-    // Sinh lại cùng một chuỗi mỗi frame vì Random được khởi tạo bằng seed cố định ở ngoài;
-    // nhưng Random có trạng thái, nên phải lấy danh sách một lần rồi dùng lại.
-    val peaks = ridgePeaks(seed, peakCount)
+    val peakCount = peaks.size
 
     // Vẽ hai bản kề nhau để lúc trượt hết một vòng thì không hở mép.
     for (pass in 0..1) {
         val xOffset = -drift * w + pass * w
-        val path = Path().apply {
-            moveTo(xOffset, h)
-            lineTo(xOffset, baseY)
-            for (i in 0 until peakCount) {
-                val x0 = xOffset + (i.toFloat() / peakCount) * w
-                val x1 = xOffset + ((i + 1f) / peakCount) * w
-                val peakX = (x0 + x1) / 2f
-                val peakY = baseY - amplitude * peaks[i]
+        path.reset()
+        path.moveTo(xOffset, h)
+        path.lineTo(xOffset, baseY)
+        for (i in 0 until peakCount) {
+            val x0 = xOffset + (i.toFloat() / peakCount) * w
+            val x1 = xOffset + ((i + 1f) / peakCount) * w
+            val peakX = (x0 + x1) / 2f
+            val peakY = baseY - amplitude * peaks[i]
 
-                if (sharpness > 0.8f) {
-                    // Răng nhọn: đi thẳng lên đỉnh rồi thẳng xuống.
-                    lineTo(peakX, peakY)
-                    lineTo(x1, baseY - amplitude * 0.12f * peaks[i])
-                } else {
-                    // Đồi mềm: đường cong bậc hai.
-                    quadraticTo(peakX, peakY, x1, baseY - amplitude * 0.18f * peaks[i])
-                }
+            if (sharpness > 0.8f) {
+                // Răng nhọn: đi thẳng lên đỉnh rồi thẳng xuống.
+                path.lineTo(peakX, peakY)
+                path.lineTo(x1, baseY - amplitude * 0.12f * peaks[i])
+            } else {
+                // Đồi mềm: đường cong bậc hai.
+                path.quadraticTo(peakX, peakY, x1, baseY - amplitude * 0.18f * peaks[i])
             }
-            lineTo(xOffset + w, h)
-            close()
         }
+        path.lineTo(xOffset + w, h)
+        path.close()
         drawPath(path, color = color.copy(alpha = alpha))
     }
-}
-
-/** Cache đỉnh núi theo seed để không phụ thuộc trạng thái Random giữa các frame. */
-private val ridgeCache = HashMap<Int, List<Float>>()
-
-private fun ridgePeaks(seed: Random, count: Int): List<Float> {
-    val key = seed.hashCode()
-    ridgeCache[key]?.let { if (it.size == count) return it }
-    val list = List(count) { 0.45f + seed.nextFloat() * 0.55f }
-    ridgeCache[key] = list
-    return list
 }
 
 private fun DrawScope.drawCloudBand(

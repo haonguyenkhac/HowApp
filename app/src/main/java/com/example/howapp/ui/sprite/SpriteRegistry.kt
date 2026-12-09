@@ -6,6 +6,8 @@ import android.graphics.BitmapFactory
 import android.util.Log
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import java.util.concurrent.ConcurrentHashMap
 
 /**
@@ -32,6 +34,11 @@ object SpriteRegistry {
 
     @Volatile
     private var scanned = false
+
+    suspend fun ensureScannedAsync(context: Context) {
+        if (scanned) return
+        withContext(Dispatchers.IO) { ensureScanned(context) }
+    }
 
     /**
      * Quét `assets/sprites/`. Gọi nhiều lần vô hại — chỉ quét thật một lần.
@@ -69,6 +76,13 @@ object SpriteRegistry {
     fun sheetFor(defId: String, state: SpriteState): SpriteSheet? =
         sheets[SpriteKey(defId, state)] ?: sheets[SpriteKey(defId, SpriteState.IDLE)]
 
+    fun cachedFramesFor(sheet: SpriteSheet): List<ImageBitmap>? = frameCache[sheet.assetPath]
+
+    suspend fun framesForAsync(context: Context, sheet: SpriteSheet): List<ImageBitmap> {
+        frameCache[sheet.assetPath]?.let { return it }
+        return withContext(Dispatchers.IO) { framesFor(context, sheet) }
+    }
+
     /** Cắt sheet thành danh sách frame, cache lại theo đường dẫn asset. */
     fun framesFor(context: Context, sheet: SpriteSheet): List<ImageBitmap> {
         frameCache[sheet.assetPath]?.let { return it }
@@ -78,20 +92,26 @@ object SpriteRegistry {
                 ?: return emptyList()
             val frameWidth = full.width / sheet.columns
             val frameHeight = full.height / sheet.rows
-            if (frameWidth <= 0 || frameHeight <= 0) return emptyList()
+            if (frameWidth <= 0 || frameHeight <= 0) {
+                full.recycle()
+                return emptyList()
+            }
 
-            buildList {
+            var reusedFull = false
+            val sliced = buildList {
                 for (index in 0 until sheet.frameCount) {
                     val col = index % sheet.columns
                     val row = index / sheet.columns
                     if (row >= sheet.rows) break
-                    add(
-                        Bitmap.createBitmap(
-                            full, col * frameWidth, row * frameHeight, frameWidth, frameHeight
-                        ).asImageBitmap()
+                    val slice = Bitmap.createBitmap(
+                        full, col * frameWidth, row * frameHeight, frameWidth, frameHeight
                     )
+                    if (slice === full) reusedFull = true
+                    add(slice.asImageBitmap())
                 }
             }
+            if (!reusedFull && !full.isRecycled) full.recycle()
+            sliced
         }.getOrElse {
             Log.e(TAG, "Không cắt được ${sheet.assetPath}: ${it.message}")
             emptyList()

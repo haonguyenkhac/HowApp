@@ -52,7 +52,8 @@ fun Map3DLayer(
     worldMapData: WorldMapData?,
     isLoadingGeometry: Boolean,
     onSpawnTapped: (String) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    azimuthProvider: (() -> Float)? = null
 ) {
     val renderer = remember { CultivationMapRenderer() }
     val density = LocalDensity.current
@@ -67,7 +68,7 @@ fun Map3DLayer(
             renderer.playerLng = it.longitude
         }
     }
-    LaunchedEffect(heading) { renderer.headingDeg = heading }
+    LaunchedEffect(heading) { if (azimuthProvider == null) renderer.headingDeg = heading }
     LaunchedEffect(worldMapData) { worldMapData?.let { renderer.pendingMapData.set(it) } }
 
     LaunchedEffect(spawns, playerLocation?.latitude, playerLocation?.longitude) {
@@ -86,6 +87,7 @@ fun Map3DLayer(
     // lần recompose thì đỡ hẳn cho một màn hình đang đồng thời chạy OpenGL.
     LaunchedEffect(Unit) {
         while (true) {
+            if (azimuthProvider != null) renderer.headingDeg = azimuthProvider()
             projected = renderer.projectedEntities.get()
             delay(33)
         }

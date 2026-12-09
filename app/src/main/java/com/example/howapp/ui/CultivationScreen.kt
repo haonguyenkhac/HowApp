@@ -34,22 +34,31 @@ fun CultivationScreen(viewModel: CultivationViewModel, mapViewModel: MapViewMode
     val level = uiState.level
 
     // Chỉ số cộng gộp từ hai nguồn: linh thú đang ngự và trang bị đang mang.
-    val gearBonuses = mapUiState.equippedStatBonusesFromGear
-    fun bonusFor(stat: com.example.howapp.data.map.StatType): Float =
-        (mapUiState.equippedStatBonuses[stat] ?: 0f) + (gearBonuses[stat] ?: 0f)
-    val effectiveStats = com.example.howapp.viewmodel.PlayerBattleStats(
-        level = uiState.level,
-        str = uiState.statSTR + bonusFor(com.example.howapp.data.map.StatType.STR),
-        dex = uiState.statDEX + bonusFor(com.example.howapp.data.map.StatType.DEX),
-        con = uiState.statCON + bonusFor(com.example.howapp.data.map.StatType.CON),
-        int = uiState.statINT + bonusFor(com.example.howapp.data.map.StatType.INT),
-        wis = uiState.statWIS + bonusFor(com.example.howapp.data.map.StatType.WIS),
-        wil = uiState.statWIL + bonusFor(com.example.howapp.data.map.StatType.WIL),
-        cha = uiState.statCHA + bonusFor(com.example.howapp.data.map.StatType.CHA),
-        luk = uiState.statLUK + bonusFor(com.example.howapp.data.map.StatType.LUK),
-        per = uiState.statPER + bonusFor(com.example.howapp.data.map.StatType.PER),
-        res = uiState.statRES + bonusFor(com.example.howapp.data.map.StatType.RES)
-    )
+    val effectiveStats = remember(
+        uiState.level,
+        uiState.statSTR, uiState.statDEX, uiState.statCON, uiState.statINT,
+        uiState.statWIS, uiState.statWIL, uiState.statCHA, uiState.statLUK,
+        uiState.statPER, uiState.statRES,
+        mapUiState.equippedStatBonuses,
+        mapUiState.equipment
+    ) {
+        val gearBonuses = mapUiState.equippedStatBonusesFromGear
+        fun bonusFor(stat: com.example.howapp.data.map.StatType): Float =
+            (mapUiState.equippedStatBonuses[stat] ?: 0f) + (gearBonuses[stat] ?: 0f)
+        com.example.howapp.viewmodel.PlayerBattleStats(
+            level = uiState.level,
+            str = uiState.statSTR + bonusFor(com.example.howapp.data.map.StatType.STR),
+            dex = uiState.statDEX + bonusFor(com.example.howapp.data.map.StatType.DEX),
+            con = uiState.statCON + bonusFor(com.example.howapp.data.map.StatType.CON),
+            int = uiState.statINT + bonusFor(com.example.howapp.data.map.StatType.INT),
+            wis = uiState.statWIS + bonusFor(com.example.howapp.data.map.StatType.WIS),
+            wil = uiState.statWIL + bonusFor(com.example.howapp.data.map.StatType.WIL),
+            cha = uiState.statCHA + bonusFor(com.example.howapp.data.map.StatType.CHA),
+            luk = uiState.statLUK + bonusFor(com.example.howapp.data.map.StatType.LUK),
+            per = uiState.statPER + bonusFor(com.example.howapp.data.map.StatType.PER),
+            res = uiState.statRES + bonusFor(com.example.howapp.data.map.StatType.RES)
+        )
+    }
 
     // Trận đấu thắng cộng EXP qua adminAddExp (API sẵn có) — chỉ chạy đúng 1 lần khi outcome chuyển sang VICTORY.
     LaunchedEffect(mapUiState.battleState?.outcome) {
@@ -111,18 +120,17 @@ fun CultivationScreen(viewModel: CultivationViewModel, mapViewModel: MapViewMode
         Column(Modifier.fillMaxSize()) {
             Box(Modifier.weight(1f)) {
                 // Đổi tab có chuyển cảnh mờ + dịch nhẹ, thay vì thay thế đột ngột.
-                // Bản đồ (tab 5) bị loại khỏi animation: MapView không nên bị tạo lại/mờ dần
-                // vì mỗi lần khởi tạo là một lần tải lại tile.
-                val animatedTabs = uiState.selectedTab != 5
+                // Bản đồ (tab 5) bị loại khỏi animation cả khi vào lẫn khi rời: MapView không nên
+                // chồng hình khi fadeOut hoặc bị giữ sống sau khi đổi tab.
                 AnimatedContent(
                     targetState = uiState.selectedTab,
                     transitionSpec = {
-                        if (animatedTabs) {
+                        if (targetState == 5 || initialState == 5) {
+                            fadeIn(tween(0)).togetherWith(fadeOut(tween(0)))
+                        } else {
                             (fadeIn(tween(Motion.STANDARD)) +
                                 slideInVertically(tween(Motion.STANDARD)) { it / 14 })
                                 .togetherWith(fadeOut(tween(Motion.QUICK)))
-                        } else {
-                            fadeIn(tween(0)).togetherWith(fadeOut(tween(0)))
                         }
                     },
                     label = "tabSwitch"
@@ -261,6 +269,7 @@ fun CultivationScreen(viewModel: CultivationViewModel, mapViewModel: MapViewMode
 
         // LỚP 3: THIÊN KIẾP (Ưu tiên cao hơn màn hình chính)
         if (uiState.showTribulation) {
+            BackHandler { viewModel.dismissTribulation() }
             TribulationScreen(
                 uiState = uiState,
                 onResolve = { viewModel.resolveTribulation() },
