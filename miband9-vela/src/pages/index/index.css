@@ -1,0 +1,148 @@
+.root {
+  width: 192px;
+  height: 490px;
+  background-color: #000000;
+  border-width: 3px;
+  border-radius: 90px;
+  flex-direction: column;
+  align-items: center;
+  justify-content: space-between;
+  padding: 26px 12px;
+}
+
+.clock-block {
+  flex-direction: column;
+  align-items: center;
+}
+
+.phase {
+  font-size: 13px;
+  font-weight: bold;
+  letter-spacing: 1px;
+}
+
+.hour {
+  font-size: 48px;
+  font-weight: bold;
+  color: #E2E8F0;
+  line-height: 48px;
+}
+
+.minute {
+  font-size: 44px;
+  font-weight: bold;
+  line-height: 44px;
+}
+
+.realm-ring {
+  width: 146px;
+  height: 146px;
+  border-radius: 73px;
+  border-width: 3px;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 8px;
+}
+
+.level {
+  font-size: 18px;
+  font-weight: bold;
+}
+
+.major {
+  font-size: 18px;
+  font-weight: bold;
+  color: #FFFFFF;
+  text-align: center;
+  margin-top: 2px;
+}
+
+.minor {
+  font-size: 12px;
+  color: #94A3B8;
+  text-align: center;
+}
+
+.exp-text {
+  font-size: 13px;
+  font-weight: bold;
+  margin-top: 4px;
+}
+
+.breakthrough {
+  font-size: 10px;
+  color: #FACC15;
+  font-weight: bold;
+  margin-top: 2px;
+}
+
+.progress-track {
+  width: 144px;
+  height: 6px;
+  border-radius: 3px;
+  background-color: #1E293B;
+}
+
+.progress-fill {
+  height: 6px;
+  border-radius: 3px;
+}
+
+.metrics {
+  flex-direction: column;
+  align-items: center;
+}
+
+.metric-main {
+  font-size: 16px;
+  font-weight: bold;
+  color: #F8FAFC;
+}
+
+.metric-sub {
+  font-size: 13px;
+  color: #CBD5E1;
+  margin-top: 2px;
+}
+
+.metric-hint {
+  font-size: 11px;
+  color: #38BDF8;
+  margin-top: 2px;
+  text-align: center;
+}
+
+.metric-nav {
+  font-size: 11px;
+  font-weight: bold;
+  color: #22D3EE;
+  margin-top: 2px;
+  text-align: center;
+}
+
+.actions {
+  width: 152px;
+  flex-direction: column;
+  align-items: center;
+}
+
+.btn-primary,
+.btn-secondary {
+  width: 148px;
+  height: 36px;
+  border-radius: 18px;
+  border-width: 2px;
+  align-items: center;
+  justify-content: center;
+  margin-top: 6px;
+}
+
+.btn-secondary {
+  background-color: #0F172A;
+}
+
+.btn-text {
+  font-size: 13px;
+  font-weight: bold;
+}

@@ -12,7 +12,9 @@ import androidx.lifecycle.viewModelScope
 import com.example.howapp.ar.ArKind
 import com.example.howapp.ar.ArOutcome
 import com.example.howapp.ar.ArSession
+import com.example.howapp.data.BandNotificationManager
 import com.example.howapp.data.BuffType
+import com.example.howapp.data.GnaviNavigationTracker
 import com.example.howapp.data.QiType
 import com.example.howapp.data.map.CurrencyType
 import com.example.howapp.data.map.DailyQuest
@@ -66,6 +68,14 @@ private const val SIMULATED_STEP_DEG = 0.0003 // ~30m mỗi lần bấm D-Pad
 data class SpawnUiModel(
     val spawnId: String,
     val monster: MonsterDefinition,
+    val lat: Double,
+    val lng: Double
+)
+
+data class PinnedNavTarget(
+    val id: String,
+    val name: String,
+    val emoji: String,
     val lat: Double,
     val lng: Double
 )
@@ -129,7 +139,10 @@ data class MapUiState(
     val pills: List<PillStockEntity> = emptyList(),
     val pillEffects: PillEffectEntity = PillEffectEntity(),
     /** Thông báo ngắn sau khi mua/cường hoá/luyện đan — thành công hay thiếu tài nguyên. */
-    val inventoryNotice: String? = null
+    val inventoryNotice: String? = null,
+    /** Mục tiêu đang ghim Truy Tung kiểu Gnavi sang Mi Band 9. */
+    val pinnedNavTarget: PinnedNavTarget? = null,
+    val activeNavUpdate: GnaviNavigationTracker.NavUpdate? = null
 ) {
     /** Chỉ số cộng từ trang bị đang mang, đã tính cấp cường hoá. */
     val equippedStatBonusesFromGear: Map<StatType, Float>
@@ -153,6 +166,9 @@ class MapViewModel(
 
     /** Toàn bộ linh địa đã lưu trên máy; state chỉ giữ phần gần Đạo Hữu để UI khỏi phình. */
     private var allKnownPois: List<LinhDiaPoiEntity> = emptyList()
+    private var lastTravelBearingDeg: Float? = null
+    private var compassHeadingDeg: Float? = null
+    private var lastNavPushSnapshot: GnaviNavigationTracker.LastPushSnapshot? = null
 
     private fun launchSafely(tag: String, block: suspend () -> Unit): kotlinx.coroutines.Job =
         viewModelScope.launch {
@@ -191,6 +207,9 @@ class MapViewModel(
                         }
                     }
                     _uiState.update { it.copy(nearbySpawns = models) }
+                    _uiState.value.currentLocation?.let { loc ->
+                        notifyNearbySpawnsForBand(loc, models)
+                    }
                 }
         }
         viewModelScope.launch {
@@ -266,6 +285,9 @@ class MapViewModel(
                                     )
                                 }
                             }
+                            if (it.hasBearing() && it.speed >= 0.8f && it.bearing.isFinite()) {
+                                lastTravelBearingDeg = it.bearing
+                            }
                             setEffectiveLocation(GeoPoint(it.latitude, it.longitude))
                         }
                     }
@@ -338,6 +360,8 @@ class MapViewModel(
             }
         }
         maybeAutoInteract(point)
+        notifyNearbySpawnsForBand(point, _uiState.value.nearbySpawns)
+        updatePinnedNavigationForLocation(point)
         ensureWorldGeometry(point)
         discoverLinhDia(point)
     }
@@ -478,7 +502,130 @@ class MapViewModel(
             val sameStanding = current.standingInLinhDia?.osmId == standing?.osmId
             if (!sameNearby || !sameStanding) {
                 _uiState.update { it.copy(nearbyLinhDia = nearby, standingInLinhDia = standing) }
+                if (!sameStanding && standing != null) {
+                    BandNotificationManager.notifyEnterLinhDia(appContext, standing)
+                }
             }
+        }
+    }
+
+    /** Báo rung sang Mi Band 9 khi có Yêu Thú/Linh Thú/Kỳ Ngộ trong bán kính 80m (chống spam bên trong BandNotificationManager). */
+    private fun notifyNearbySpawnsForBand(location: GeoPoint, spawns: List<SpawnUiModel>) {
+        if (spawns.isEmpty() || !BandNotificationManager.isEnabled(appContext)) return
+        val closest = spawns
+            .map { it to distanceMeters(location, it.lat, it.lng) }
+            .filter { it.second <= 80.0 }
+            .minByOrNull { it.second }
+            ?: return
+        BandNotificationManager.notifyNearbyEncounter(
+            context = appContext,
+            spawnId = closest.first.spawnId,
+            monster = closest.first.monster,
+            distanceMeters = closest.second.toInt()
+        )
+    }
+
+    fun updateNavigationCompassHeading(headingDeg: Float?) {
+        compassHeadingDeg = if (headingDeg != null && headingDeg.isFinite()) headingDeg else null
+        val pinned = _uiState.value.pinnedNavTarget ?: return
+        val loc = _uiState.value.currentLocation ?: return
+        val nav = GnaviNavigationTracker.compute(
+            targetId = pinned.id,
+            targetName = pinned.name,
+            targetEmoji = pinned.emoji,
+            fromLat = loc.latitude,
+            fromLng = loc.longitude,
+            toLat = pinned.lat,
+            toLng = pinned.lng,
+            userHeadingDeg = compassHeadingDeg ?: lastTravelBearingDeg
+        )
+        val prev = _uiState.value.activeNavUpdate
+        if (prev == null || prev.arrow != nav.arrow || kotlin.math.abs(prev.distanceMeters - nav.distanceMeters) >= 2) {
+            _uiState.update { it.copy(activeNavUpdate = nav) }
+        }
+    }
+
+    fun pinNavigationTarget(id: String, name: String, emoji: String, lat: Double, lng: Double) {
+        if (!lat.isFinite() || !lng.isFinite()) return
+        val target = PinnedNavTarget(id = id, name = name, emoji = emoji, lat = lat, lng = lng)
+        lastNavPushSnapshot = null
+        _uiState.update { it.copy(pinnedNavTarget = target) }
+        _uiState.value.currentLocation?.let { updatePinnedNavigationForLocation(it) }
+    }
+
+    fun pinNearestNavigationTarget(): Boolean {
+        val loc = _uiState.value.currentLocation ?: return false
+        val nearestSpawn = _uiState.value.nearbySpawns
+            .minByOrNull { distanceMeters(loc, it.lat, it.lng) }
+        val nearestPoi = _uiState.value.nearbyLinhDia
+            .minByOrNull { distanceMeters(loc, it.lat, it.lng) }
+
+        val spawnDist = nearestSpawn?.let { distanceMeters(loc, it.lat, it.lng) } ?: Double.MAX_VALUE
+        val poiDist = nearestPoi?.let { distanceMeters(loc, it.lat, it.lng) } ?: Double.MAX_VALUE
+
+        return when {
+            nearestSpawn != null && spawnDist <= poiDist -> {
+                pinNavigationTarget(
+                    id = "spawn:${nearestSpawn.spawnId}",
+                    name = nearestSpawn.monster.displayName,
+                    emoji = nearestSpawn.monster.emoji,
+                    lat = nearestSpawn.lat,
+                    lng = nearestSpawn.lng
+                )
+                true
+            }
+            nearestPoi != null -> {
+                val displayName = nearestPoi.realName?.takeIf { it.isNotBlank() }
+                    ?: nearestPoi.type?.displayName
+                    ?: "Linh Địa"
+                pinNavigationTarget(
+                    id = "poi:${nearestPoi.osmId}",
+                    name = displayName,
+                    emoji = nearestPoi.type?.emoji ?: "⛩️",
+                    lat = nearestPoi.lat,
+                    lng = nearestPoi.lng
+                )
+                true
+            }
+            else -> false
+        }
+    }
+
+    fun clearNavigationTarget() {
+        lastNavPushSnapshot = null
+        _uiState.update { it.copy(pinnedNavTarget = null, activeNavUpdate = null) }
+        BandNotificationManager.clearGnaviNavigation(appContext)
+    }
+
+    private fun updatePinnedNavigationForLocation(location: GeoPoint) {
+        val pinned = _uiState.value.pinnedNavTarget ?: return
+        val nav = GnaviNavigationTracker.compute(
+            targetId = pinned.id,
+            targetName = pinned.name,
+            targetEmoji = pinned.emoji,
+            fromLat = location.latitude,
+            fromLng = location.longitude,
+            toLat = pinned.lat,
+            toLng = pinned.lng,
+            userHeadingDeg = compassHeadingDeg ?: lastTravelBearingDeg
+        )
+        _uiState.update { it.copy(activeNavUpdate = nav) }
+
+        val gnaviEnabled = appContext.getSharedPreferences("CultivationPrefs", Context.MODE_PRIVATE)
+            .getBoolean(com.example.howapp.data.WatchSyncProtocol.PREF_GNAVI_ENABLED, true)
+        if (!gnaviEnabled) return
+
+        val now = System.currentTimeMillis()
+        val (shouldPush, shouldVibrate) = GnaviNavigationTracker.evaluatePush(lastNavPushSnapshot, nav, now)
+        if (shouldPush) {
+            BandNotificationManager.updateGnaviNavigation(appContext, nav, shouldVibrate)
+            lastNavPushSnapshot = GnaviNavigationTracker.LastPushSnapshot(
+                targetId = nav.targetId,
+                distanceMeters = nav.distanceMeters,
+                arrow = nav.arrow,
+                milestone = nav.milestone,
+                timestampMs = now
+            )
         }
     }
 

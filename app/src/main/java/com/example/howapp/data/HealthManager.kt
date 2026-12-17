@@ -41,6 +41,16 @@ class HealthManager(val healthConnectClient: HealthConnectClient?) {
         "android.permission.health.READ_HEALTH_DATA_HISTORY"
     )
 
+    private suspend fun getGrantedPermissionsSafe(): Set<String> {
+        val client = healthConnectClient ?: return emptySet()
+        return runCatching { client.permissionController.getGrantedPermissions() }
+            .getOrElse { emptySet() }
+    }
+
+    private suspend fun hasReadPermission(recordType: kotlin.reflect.KClass<out Record>): Boolean {
+        return getGrantedPermissionsSafe().contains(HealthPermission.getReadPermission(recordType))
+    }
+
     suspend fun hasAllPermissions(): Boolean = withContext(Dispatchers.IO) {
         if (healthConnectClient == null) return@withContext false
         try {
@@ -191,7 +201,7 @@ class HealthManager(val healthConnectClient: HealthConnectClient?) {
     }
 
     suspend fun fetchHourlySteps(): List<HourlyStepsData> = withContext(Dispatchers.IO) {
-        if (healthConnectClient == null) return@withContext emptyList()
+        if (healthConnectClient == null || !hasReadPermission(StepsRecord::class)) return@withContext emptyList()
         try {
             val zone = ZonedDateTime.now().zone
             val startOfDay = ZonedDateTime.now().toLocalDate().atStartOfDay(zone).toInstant()
@@ -210,14 +220,20 @@ class HealthManager(val healthConnectClient: HealthConnectClient?) {
                 val hour = ZonedDateTime.ofInstant(bucket.startTime, zone).hour
                 HourlyStepsData(hour, steps.toInt())
             }
-        } catch (e: Exception) {
-            Log.e("HealthManager", "Error fetching hourly steps: ${e.message}")
+        } catch (e: SecurityException) {
             emptyList()
+        } catch (e: Exception) {
+            if (e.cause is SecurityException) {
+                emptyList()
+            } else {
+                Log.w("HealthManager", "Unable to fetch hourly steps: ${e.message}")
+                emptyList()
+            }
         }
     }
 
     suspend fun fetchHourlySPO2(): List<HourlySPO2Data> = withContext(Dispatchers.IO) {
-        if (healthConnectClient == null) return@withContext emptyList()
+        if (healthConnectClient == null || !hasReadPermission(OxygenSaturationRecord::class)) return@withContext emptyList()
         try {
             val zone = ZoneId.systemDefault()
             val endTime = Instant.now()
@@ -247,7 +263,7 @@ class HealthManager(val healthConnectClient: HealthConnectClient?) {
     }
 
     suspend fun fetchHourlyStress(): List<HourlyStressData> = withContext(Dispatchers.IO) {
-        if (healthConnectClient == null) return@withContext emptyList()
+        if (healthConnectClient == null || !hasReadPermission(RestingHeartRateRecord::class)) return@withContext emptyList()
         try {
             val zone = ZonedDateTime.now().zone
             val startTime = Instant.now().minus(24, ChronoUnit.HOURS)
@@ -272,7 +288,7 @@ class HealthManager(val healthConnectClient: HealthConnectClient?) {
     }
 
     suspend fun fetchStepsByPeriod(startTime: LocalDateTime, endTime: LocalDateTime, period: Period): List<StatBucket> = withContext(Dispatchers.IO) {
-        if (healthConnectClient == null) return@withContext emptyList()
+        if (healthConnectClient == null || !hasReadPermission(StepsRecord::class)) return@withContext emptyList()
         try {
             val response = healthConnectClient.aggregateGroupByPeriod(
                 AggregateGroupByPeriodRequest(
@@ -292,7 +308,7 @@ class HealthManager(val healthConnectClient: HealthConnectClient?) {
     }
 
     suspend fun fetchHeartRateByPeriod(startTime: LocalDateTime, endTime: LocalDateTime, period: Period): List<StatBucket> = withContext(Dispatchers.IO) {
-        if (healthConnectClient == null) return@withContext emptyList()
+        if (healthConnectClient == null || !hasReadPermission(HeartRateRecord::class)) return@withContext emptyList()
         try {
             val response = healthConnectClient.aggregateGroupByPeriod(
                 AggregateGroupByPeriodRequest(
@@ -317,7 +333,7 @@ class HealthManager(val healthConnectClient: HealthConnectClient?) {
     }
 
     suspend fun fetchSPO2ByPeriod(startTime: LocalDateTime, endTime: LocalDateTime, period: Period): List<StatBucket> = withContext(Dispatchers.IO) {
-        if (healthConnectClient == null) return@withContext emptyList()
+        if (healthConnectClient == null || !hasReadPermission(OxygenSaturationRecord::class)) return@withContext emptyList()
         try {
             val zone = ZoneId.systemDefault()
             val startInstant = startTime.atZone(zone).toInstant()
@@ -351,7 +367,7 @@ class HealthManager(val healthConnectClient: HealthConnectClient?) {
     }
 
     suspend fun fetchStressByPeriod(startTime: LocalDateTime, endTime: LocalDateTime, period: Period): List<StatBucket> = withContext(Dispatchers.IO) {
-        if (healthConnectClient == null) return@withContext emptyList()
+        if (healthConnectClient == null || !hasReadPermission(RestingHeartRateRecord::class)) return@withContext emptyList()
         try {
             val response = healthConnectClient.aggregateGroupByPeriod(
                 AggregateGroupByPeriodRequest(
@@ -461,7 +477,7 @@ class HealthManager(val healthConnectClient: HealthConnectClient?) {
     }
 
     suspend fun fetchSleepByPeriod(startTime: LocalDateTime, endTime: LocalDateTime, period: Period): List<StatBucket> = withContext(Dispatchers.IO) {
-        if (healthConnectClient == null) return@withContext emptyList()
+        if (healthConnectClient == null || !hasReadPermission(SleepSessionRecord::class)) return@withContext emptyList()
         try {
             val response = healthConnectClient.aggregateGroupByPeriod(
                 AggregateGroupByPeriodRequest(
@@ -483,17 +499,18 @@ class HealthManager(val healthConnectClient: HealthConnectClient?) {
     suspend fun fetchHistoricalSummary(days: Int): HealthDataResult? = withContext(Dispatchers.IO) {
         if (healthConnectClient == null) return@withContext null
         try {
+            val granted = getGrantedPermissionsSafe()
             val startTime = Instant.now().minus(days.toLong(), ChronoUnit.DAYS)
             val endTime = Instant.now()
             val timeRange = TimeRangeFilter.between(startTime, endTime)
 
-            val aggregateMetrics = setOf(
-                StepsRecord.COUNT_TOTAL,
-                TotalCaloriesBurnedRecord.ENERGY_TOTAL,
-                DistanceRecord.DISTANCE_TOTAL,
-                HeartRateRecord.BPM_AVG,
-                SleepSessionRecord.SLEEP_DURATION_TOTAL
-            )
+            val aggregateMetrics = mutableSetOf<androidx.health.connect.client.aggregate.AggregateMetric<*>>()
+            if (granted.contains(HealthPermission.getReadPermission(StepsRecord::class))) aggregateMetrics.add(StepsRecord.COUNT_TOTAL)
+            if (granted.contains(HealthPermission.getReadPermission(TotalCaloriesBurnedRecord::class))) aggregateMetrics.add(TotalCaloriesBurnedRecord.ENERGY_TOTAL)
+            if (granted.contains(HealthPermission.getReadPermission(DistanceRecord::class))) aggregateMetrics.add(DistanceRecord.DISTANCE_TOTAL)
+            if (granted.contains(HealthPermission.getReadPermission(HeartRateRecord::class))) aggregateMetrics.add(HeartRateRecord.BPM_AVG)
+            if (granted.contains(HealthPermission.getReadPermission(SleepSessionRecord::class))) aggregateMetrics.add(SleepSessionRecord.SLEEP_DURATION_TOTAL)
+            if (aggregateMetrics.isEmpty()) return@withContext null
 
             val response = healthConnectClient.aggregate(
                 AggregateRequest(metrics = aggregateMetrics, timeRangeFilter = timeRange)

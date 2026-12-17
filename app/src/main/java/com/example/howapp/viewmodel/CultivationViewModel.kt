@@ -48,9 +48,19 @@ class CultivationViewModel(
      * dạng hàm cấp thay vì tham chiếu chéo hai ViewModel — CultivationScreen nối hai đầu lại.
      */
     private var linhDiaBonusProvider: () -> Float = { 1f }
+    private var standingLinhDiaNameProvider: () -> String = { "" }
+    private var navCueProvider: () -> com.example.howapp.data.GnaviNavigationTracker.NavUpdate? = { null }
 
     fun setLinhDiaBonusProvider(provider: () -> Float) {
         linhDiaBonusProvider = provider
+    }
+
+    fun setStandingLinhDiaNameProvider(provider: () -> String) {
+        standingLinhDiaNameProvider = provider
+    }
+
+    fun setNavCueProvider(provider: () -> com.example.howapp.data.GnaviNavigationTracker.NavUpdate?) {
+        navCueProvider = provider
     }
 
     /** Tụ Khí Đan và Phá Cảnh Đan nằm ở túi đồ (MapViewModel), nhận vào cùng kiểu như trên. */
@@ -65,6 +75,8 @@ class CultivationViewModel(
     init {
         loadDataFromPrefs()
         setupBleListeners()
+        observeIncomingWatchReports()
+        consumePendingWatchReport()
         checkHealthPermissions()
         refreshEnvironmentalContext()
         startPeriodicWeatherRefresh()
@@ -119,8 +131,17 @@ class CultivationViewModel(
             syncMode = prefs.getInt("SYNC_MODE", 0),
             avatarUri = prefs.getString("USER_AVATAR", "") ?: "",
             bleAuthKey = prefs.getString("BLE_AUTH_KEY", "") ?: "",
-            selectedBleDeviceAddress = prefs.getString("BLE_DEVICE_ADDR", "") ?: ""
+            selectedBleDeviceAddress = prefs.getString("BLE_DEVICE_ADDR", "") ?: "",
+            watchAlertsEnabled = prefs.getBoolean(com.example.howapp.data.WatchSyncProtocol.PREF_ALERTS_ENABLED, true),
+            watchLastSyncMs = prefs.getLong(com.example.howapp.data.WatchSyncProtocol.PREF_LAST_SYNC_MS, 0L),
+            watchLastExportJson = prefs.getString(com.example.howapp.data.WatchSyncProtocol.PREF_LAST_EXPORT_JSON, "") ?: "",
+            watchBridgeToken = com.example.howapp.data.WatchSyncProtocol.getOrCreateBridgeToken(prefs),
+            gnaviBandName = prefs.getString(com.example.howapp.data.WatchSyncProtocol.PREF_GNAVI_BAND_NAME, "") ?: "",
+            gnaviBandAddress = prefs.getString(com.example.howapp.data.WatchSyncProtocol.PREF_GNAVI_BAND_ADDR, "") ?: "",
+            gnaviBridgeEnabled = prefs.getBoolean(com.example.howapp.data.WatchSyncProtocol.PREF_GNAVI_ENABLED, true),
+            gnaviLogFileName = prefs.getString("GNAVI_LOG_FILE_NAME", "") ?: ""
         )
+        refreshBondedWearables()
         updateCultivationPath()
         refreshDominantQi()
     }
@@ -215,7 +236,7 @@ class CultivationViewModel(
     }
 
     fun triggerSync() {
-        if (_uiState.value.syncMode == 0 && !_uiState.value.isSyncing) {
+        if ((_uiState.value.syncMode == 0 || _uiState.value.syncMode == 2) && !_uiState.value.isSyncing) {
             syncHealthConnectData()
         }
     }
@@ -582,6 +603,281 @@ class CultivationViewModel(
     fun updateSyncMode(mode: Int) {
         prefs.edit().putInt("SYNC_MODE", mode).apply()
         _uiState.value = _uiState.value.copy(syncMode = mode)
+    }
+
+    fun setWatchAlertsEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean(com.example.howapp.data.WatchSyncProtocol.PREF_ALERTS_ENABLED, enabled).apply()
+        _uiState.value = _uiState.value.copy(watchAlertsEnabled = enabled)
+    }
+
+    fun regenerateWatchBridgeToken() {
+        val newToken = com.example.howapp.data.WatchSyncProtocol.regenerateBridgeToken(prefs)
+        _uiState.value = _uiState.value.copy(
+            watchBridgeToken = newToken,
+            watchSyncStatus = "Đã tạo mã cầu nối mới. Cập nhật lại trong cầu nối của bạn."
+        )
+    }
+
+    fun refreshBondedWearables() {
+        val list = bleManager.getBondedWearableDevices().map { device ->
+            val name = runCatching { device.name }.getOrNull()?.takeIf { it.isNotBlank() } ?: "Thiết bị Bluetooth"
+            val address = runCatching { device.address }.getOrNull().orEmpty()
+            BondedWearableInfo(name = name, address = address)
+        }.filter { it.address.isNotBlank() }
+
+        val current = _uiState.value
+        val autoBand = if (current.gnaviBandAddress.isBlank()) {
+            list.firstOrNull {
+                it.name.contains("Band", ignoreCase = true) ||
+                    it.name.contains("Xiaomi", ignoreCase = true) ||
+                    it.name.contains("Watch", ignoreCase = true)
+            }
+        } else null
+
+        if (autoBand != null) {
+            prefs.edit()
+                .putString(com.example.howapp.data.WatchSyncProtocol.PREF_GNAVI_BAND_NAME, autoBand.name)
+                .putString(com.example.howapp.data.WatchSyncProtocol.PREF_GNAVI_BAND_ADDR, autoBand.address)
+                .apply()
+        }
+
+        _uiState.value = current.copy(
+            bondedWearables = list,
+            hasBluetoothConnectPerm = bleManager.hasBluetoothConnectPermission(),
+            isBluetoothEnabled = bleManager.isBluetoothEnabled(),
+            gnaviBandName = autoBand?.name ?: current.gnaviBandName,
+            gnaviBandAddress = autoBand?.address ?: current.gnaviBandAddress
+        )
+    }
+
+    fun selectGnaviBand(name: String, address: String) {
+        prefs.edit()
+            .putString(com.example.howapp.data.WatchSyncProtocol.PREF_GNAVI_BAND_NAME, name)
+            .putString(com.example.howapp.data.WatchSyncProtocol.PREF_GNAVI_BAND_ADDR, address)
+            .putBoolean(com.example.howapp.data.WatchSyncProtocol.PREF_GNAVI_ENABLED, true)
+            .apply()
+        _uiState.value = _uiState.value.copy(
+            gnaviBandName = name,
+            gnaviBandAddress = address,
+            gnaviBridgeEnabled = true,
+            watchSyncStatus = "Đã gắn kết nối Gnavi với $name."
+        )
+    }
+
+    fun setGnaviBridgeEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean(com.example.howapp.data.WatchSyncProtocol.PREF_GNAVI_ENABLED, enabled).apply()
+        _uiState.value = _uiState.value.copy(gnaviBridgeEnabled = enabled)
+    }
+
+    fun importMiFitnessLog(context: android.content.Context, uri: android.net.Uri) {
+        if (_uiState.value.isImportingGnaviLog) return
+        _uiState.update { it.copy(isImportingGnaviLog = true, gnaviLogImportStatus = "Đang phân tích tệp nhật ký Mi Fitness...") }
+        val appCtx = context.applicationContext
+        viewModelScope.launch {
+            val result = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                com.example.howapp.data.MiFitnessLogParser.parseFromUri(appCtx, uri)
+            }
+            when (result) {
+                is com.example.howapp.data.MiFitnessLogParser.ParseResult.Error -> {
+                    _uiState.update {
+                        it.copy(
+                            isImportingGnaviLog = false,
+                            gnaviLogImportStatus = result.message
+                        )
+                    }
+                }
+                is com.example.howapp.data.MiFitnessLogParser.ParseResult.Success -> {
+                    val info = result.info
+                    val current = _uiState.value
+                    val resolvedKey = info.authKey ?: current.bleAuthKey
+                    val resolvedMac = info.macAddress ?: current.gnaviBandAddress.ifBlank { current.selectedBleDeviceAddress }
+                    val resolvedName = info.deviceName.ifBlank { current.gnaviBandName.ifBlank { "Xiaomi Smart Band 9" } }
+
+                    prefs.edit().apply {
+                        if (resolvedKey.isNotBlank()) putString("BLE_AUTH_KEY", resolvedKey)
+                        if (resolvedMac.isNotBlank()) {
+                            putString("BLE_DEVICE_ADDR", resolvedMac)
+                            putString(com.example.howapp.data.WatchSyncProtocol.PREF_GNAVI_BAND_ADDR, resolvedMac)
+                        }
+                        putString(com.example.howapp.data.WatchSyncProtocol.PREF_GNAVI_BAND_NAME, resolvedName)
+                        putString("GNAVI_LOG_FILE_NAME", info.pickedFileName)
+                        putBoolean(com.example.howapp.data.WatchSyncProtocol.PREF_GNAVI_ENABLED, true)
+                    }.apply()
+
+                    val summaryParts = buildList {
+                        add("Thiết bị: $resolvedName")
+                        if (!info.macAddress.isNullOrBlank()) add("MAC ${info.macAddress}")
+                        if (!info.authKey.isNullOrBlank()) add("Auth Key ✓")
+                    }
+                    _uiState.update {
+                        it.copy(
+                            isImportingGnaviLog = false,
+                            bleAuthKey = resolvedKey,
+                            selectedBleDeviceAddress = resolvedMac,
+                            gnaviBandName = resolvedName,
+                            gnaviBandAddress = resolvedMac,
+                            gnaviBridgeEnabled = true,
+                            gnaviLogFileName = info.pickedFileName,
+                            gnaviLogImportStatus = "Đã nhập từ ${info.pickedFileName} (${summaryParts.joinToString(" • ")})."
+                        )
+                    }
+
+                    if (resolvedMac.isNotBlank() && resolvedKey.isNotBlank() && bleManager.hasBluetoothConnectPermission() && bleManager.isBluetoothEnabled()) {
+                        bleManager.connectByAddress(resolvedMac, resolvedKey)
+                    }
+                }
+            }
+        }
+    }
+
+    fun connectGnaviBleDirect() {
+        val s = _uiState.value
+        val mac = s.gnaviBandAddress.ifBlank { s.selectedBleDeviceAddress }
+        if (mac.isBlank() || s.bleAuthKey.isBlank()) {
+            _uiState.update {
+                it.copy(gnaviLogImportStatus = "Cần đủ địa chỉ MAC và Auth Key (hãy nhập tệp nhật ký Mi Fitness).")
+            }
+            return
+        }
+        bleManager.connectByAddress(mac, s.bleAuthKey)
+    }
+
+    fun buildAndPushWatchSnapshot(context: android.content.Context): String {
+        val s = _uiState.value
+        val pathMult = if (s.currentPath == CultivationPath.DEMONIC) 3.0f else 1.0f
+        val weatherMult = s.currentWeather?.type?.expMultiplier ?: 1.0f
+        val linhDiaMult = runCatching { linhDiaBonusProvider() }.getOrDefault(1.0f)
+        val totalMult = pathMult * weatherMult * linhDiaMult
+        val nav = runCatching { navCueProvider() }.getOrNull()
+        val now = System.currentTimeMillis()
+        val snapshot = com.example.howapp.data.WatchSyncProtocol.WatchSnapshot(
+            userName = s.userName,
+            level = s.level,
+            realm = com.example.howapp.utils.RealmSystem.getFullRealmName(s.level),
+            totalExp = s.totalExp,
+            expGoal = s.expGoal,
+            path = s.currentPath.name,
+            dominantQi = s.dominantQi.name,
+            expMultiplier = totalMult,
+            hp = s.currentHp.toInt(),
+            maxHp = s.maxHp.toInt(),
+            mp = s.currentMp.toInt(),
+            maxMp = s.maxMp.toInt(),
+            steps = s.steps,
+            heartRate = s.heartRate,
+            spo2 = s.spo2,
+            standingLinhDia = runCatching { standingLinhDiaNameProvider() }.getOrDefault(""),
+            weatherName = s.currentWeather?.type?.label ?: "Bình Lặng",
+            breakthroughReady = s.showBreakthrough || s.totalExp >= s.expGoal,
+            navTarget = nav?.let { "${it.targetEmoji} ${it.targetName}" } ?: "",
+            navArrow = nav?.arrow ?: "",
+            navDistanceMeters = nav?.distanceMeters ?: 0,
+            navHint = nav?.directionLabel ?: "",
+            timestamp = now
+        )
+        val json = snapshot.toJsonString()
+        val token = com.example.howapp.data.WatchSyncProtocol.getOrCreateBridgeToken(prefs)
+        runCatching {
+            val intent = android.content.Intent(com.example.howapp.data.WatchSyncProtocol.ACTION_WATCH_PUSH_STATE).apply {
+                putExtra(com.example.howapp.data.WatchSyncProtocol.EXTRA_PAYLOAD, json)
+                putExtra(com.example.howapp.data.WatchSyncProtocol.EXTRA_BRIDGE_TOKEN, token)
+            }
+            context.applicationContext.sendBroadcast(intent)
+        }
+        prefs.edit()
+            .putLong(com.example.howapp.data.WatchSyncProtocol.PREF_LAST_SYNC_MS, now)
+            .putString(com.example.howapp.data.WatchSyncProtocol.PREF_LAST_EXPORT_JSON, json)
+            .apply()
+        _uiState.value = s.copy(
+            watchLastSyncMs = now,
+            watchLastExportJson = json,
+            watchSyncStatus = "Đã tạo & phát gói SYNC_STATE sang cầu nối Mi Band 9."
+        )
+        return json
+    }
+
+    private fun observeIncomingWatchReports() {
+        viewModelScope.launch {
+            com.example.howapp.data.WatchSyncReceiver.incomingReports.collect { payload ->
+                applyWatchReportJson(payload)
+                prefs.edit().remove(com.example.howapp.data.WatchSyncProtocol.PREF_PENDING_REPORT_JSON).apply()
+            }
+        }
+    }
+
+    fun consumePendingWatchReport() {
+        val pending = prefs.getString(com.example.howapp.data.WatchSyncProtocol.PREF_PENDING_REPORT_JSON, null)
+        if (!pending.isNullOrBlank()) {
+            applyWatchReportJson(pending)
+            prefs.edit().remove(com.example.howapp.data.WatchSyncProtocol.PREF_PENDING_REPORT_JSON).apply()
+        }
+    }
+
+    fun applyWatchReportJson(rawJson: String): Boolean {
+        when (val parsed = com.example.howapp.data.WatchSyncProtocol.parseWatchReport(rawJson)) {
+            is com.example.howapp.data.WatchSyncProtocol.ParseResult.Error -> {
+                _uiState.value = _uiState.value.copy(watchSyncStatus = parsed.message)
+                return false
+            }
+            is com.example.howapp.data.WatchSyncProtocol.ParseResult.Success -> {
+                val report = parsed.report
+                val lastTs = prefs.getLong(com.example.howapp.data.WatchSyncProtocol.PREF_LAST_REPORT_TS, 0L)
+                if (report.timestamp > 0L && report.timestamp == lastTs) {
+                    _uiState.value = _uiState.value.copy(
+                        watchSyncStatus = "Gói đồng bộ này đã được áp dụng trước đó."
+                    )
+                    return false
+                }
+
+                val s = _uiState.value
+                val pathMult = if (s.currentPath == CultivationPath.DEMONIC) 3.0f else 1.0f
+                val weatherMult = s.currentWeather?.type?.expMultiplier ?: 1.0f
+                val linhDiaMult = runCatching { linhDiaBonusProvider() }.getOrDefault(1.0f)
+                val stepExp = report.deltaSteps * 0.1f * pathMult * weatherMult * linhDiaMult
+                val meditationExp = report.meditationMinutes * 4.0f * linhDiaMult
+                val gainedExp = stepExp + meditationExp
+                val newTotalExp = s.totalExp + gainedExp
+
+                val hour = java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY)
+                val qiGain = report.deltaSteps * 0.002f + report.meditationMinutes * 0.08f
+                val addedYang = if (CultivationUtils.isYang(hour)) qiGain else 0f
+                val addedYin = if (CultivationUtils.isYin(hour)) qiGain else 0f
+
+                val addedWis = report.meditationMinutes * 0.04f
+                val addedWil = report.meditationMinutes * 0.05f
+                val addedInt = report.meditationMinutes * 0.03f
+                val addedCon = if (report.spo2 > 95) 0.02f else 0f
+                val addedRes = (if (report.minHeartRate in 40..65) 0.1f else 0f) + if (report.spo2 > 95) 0.01f else 0f
+                val readyBreakthrough = s.showBreakthrough || newTotalExp >= s.expGoal
+                val now = System.currentTimeMillis()
+
+                _uiState.value = s.copy(
+                    totalExp = newTotalExp,
+                    steps = s.steps + report.deltaSteps,
+                    heartRate = if (report.avgHeartRate > 0) report.avgHeartRate else s.heartRate,
+                    heartRateMax = if (report.maxHeartRate > s.heartRateMax) report.maxHeartRate else s.heartRateMax,
+                    heartRateMin = if (report.minHeartRate > 0 && (s.heartRateMin == 0 || report.minHeartRate < s.heartRateMin)) report.minHeartRate else s.heartRateMin,
+                    spo2 = if (report.spo2 > 0) report.spo2 else s.spo2,
+                    statWIS = s.statWIS + addedWis,
+                    statWIL = s.statWIL + addedWil,
+                    statINT = s.statINT + addedInt,
+                    statCON = s.statCON + addedCon,
+                    statRES = s.statRES + addedRes,
+                    yinEnergy = s.yinEnergy + addedYin,
+                    yangEnergy = s.yangEnergy + addedYang,
+                    showBreakthrough = readyBreakthrough,
+                    watchLastSyncMs = now,
+                    watchSyncStatus = "Đã đồng bộ từ ${report.source}: +${report.deltaSteps} bước, +${report.meditationMinutes}p tĩnh tọa (+${"%.1f".format(gainedExp)} EXP)."
+                )
+                updateCultivationPath()
+                prefs.edit()
+                    .putLong(com.example.howapp.data.WatchSyncProtocol.PREF_LAST_SYNC_MS, now)
+                    .putLong(com.example.howapp.data.WatchSyncProtocol.PREF_LAST_REPORT_TS, report.timestamp)
+                    .apply()
+                saveAllDataToPrefs()
+                return true
+            }
+        }
     }
 
     fun setShowSyncSettings(show: Boolean) {
@@ -981,5 +1277,28 @@ data class CultivationUiState(
     val hourlySPO2: List<com.example.howapp.data.HourlySPO2Data> = emptyList(),
     val hourlyStress: List<com.example.howapp.data.HourlyStressData> = emptyList(),
     val heartRateHistory: List<Int> = emptyList(),
-    val sleepStages: List<SleepStageData> = emptyList()
+    val sleepStages: List<SleepStageData> = emptyList(),
+
+    // --- Mi Band 9 Companion / Vela Sync ---
+    val watchAlertsEnabled: Boolean = true,
+    val watchLastSyncMs: Long = 0L,
+    val watchSyncStatus: String? = null,
+    val watchLastExportJson: String = "",
+    val watchBridgeToken: String = "",
+
+    // --- Gnavi Bridge Connection ---
+    val gnaviBridgeEnabled: Boolean = true,
+    val gnaviBandName: String = "",
+    val gnaviBandAddress: String = "",
+    val bondedWearables: List<BondedWearableInfo> = emptyList(),
+    val hasBluetoothConnectPerm: Boolean = false,
+    val isBluetoothEnabled: Boolean = false,
+    val gnaviLogFileName: String = "",
+    val gnaviLogImportStatus: String? = null,
+    val isImportingGnaviLog: Boolean = false
+)
+
+data class BondedWearableInfo(
+    val name: String,
+    val address: String
 )

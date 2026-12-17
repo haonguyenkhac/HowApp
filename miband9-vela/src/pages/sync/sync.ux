@@ -1,0 +1,137 @@
+<template>
+  <div class="sync-root">
+    <text class="title">ĐỒNG BỘ</text>
+
+    <div class="card">
+      <text class="row-label">Bước chưa gửi</text>
+      <text class="row-val">+{{deltaSteps}}</text>
+      <text class="row-label">Tĩnh tọa</text>
+      <text class="row-val">+{{meditationMin}} phút</text>
+      <text class="row-label">Nhịp tim (min/max)</text>
+      <text class="row-val">{{hrRange}}</text>
+      <text class="row-label">Linh Địa gần nhất</text>
+      <text class="row-sub">{{linhDia}}</text>
+      <text class="row-label">Hệ số EXP</text>
+      <text class="row-sub">x{{expMult}}</text>
+    </div>
+
+    <text class="status">{{statusText}}</text>
+
+    <div class="sync-btn" onclick="syncNow">
+      <text class="sync-btn-text">{{syncing ? 'ĐANG GỬI...' : 'ĐỒNG BỘ NGAY'}}</text>
+    </div>
+
+    <div class="back-btn" onclick="goBack">
+      <text class="back-btn-text">QUAY LẠI</text>
+    </div>
+  </div>
+</template>
+
+<script>
+import router from '@system.router'
+import interconnect from '@system.interconnect'
+import vibrator from '@system.vibrator'
+import {
+  defaultState,
+  loadState,
+  saveState,
+  buildWatchReport,
+  applySyncSnapshot
+} from '../../common/cultivation'
+
+export default {
+  private: {
+    conn: null,
+    state: defaultState(),
+    deltaSteps: 0,
+    meditationMin: 0,
+    hrRange: '-- / --',
+    linhDia: 'Chưa có',
+    expMult: '1.0',
+    syncing: false,
+    statusText: 'Nhấn để trao đổi với HowAPP'
+  },
+
+  onInit() {
+    this.initInterconnect()
+  },
+
+  onShow() {
+    loadState((loaded) => {
+      this.state = loaded
+      this.refreshSummary()
+    })
+  },
+
+  initInterconnect() {
+    try {
+      this.conn = interconnect.instance()
+      this.conn.onmessage = (event) => {
+        try {
+          const raw = event && event.data
+          const parsed = typeof raw === 'string' ? JSON.parse(raw) : raw
+          if (parsed && parsed.type === 'SYNC_STATE') {
+            this.state = applySyncSnapshot(this.state, parsed)
+            saveState(this.state)
+            this.syncing = false
+            this.statusText = 'Đồng bộ thành công!'
+            this.refreshSummary()
+            try { vibrator.vibrate({ mode: 'short' }) } catch (e) {}
+          }
+        } catch (err) {
+          this.syncing = false
+          this.statusText = 'Gói tin nhận về lỗi định dạng'
+        }
+      }
+      this.conn.onerror = () => {
+        this.syncing = false
+        this.statusText = 'Mất kết nối cầu nối Interconnect'
+      }
+    } catch (e) {
+      this.conn = null
+      this.statusText = 'Chưa mở Interconnect trên vòng'
+    }
+  },
+
+  syncNow() {
+    if (this.syncing) return
+    if (!this.conn) {
+      this.statusText = 'Chưa ghép cầu nối với HowAPP'
+      return
+    }
+    this.syncing = true
+    this.statusText = 'Đang gửi WATCH_REPORT...'
+    const report = buildWatchReport(this.state)
+    try {
+      this.conn.send({
+        data: JSON.stringify(report),
+        success: () => {
+          this.statusText = 'Đã gửi! Đang chờ SYNC_STATE...'
+        },
+        fail: (data, code) => {
+          this.syncing = false
+          this.statusText = `Gửi thất bại (mã ${code})`
+        }
+      })
+    } catch (e) {
+      this.syncing = false
+      this.statusText = 'Không thể gửi qua Interconnect'
+    }
+  },
+
+  goBack() {
+    router.back()
+  },
+
+  refreshSummary() {
+    const s = this.state
+    this.deltaSteps = Math.floor(s.pendingDeltaSteps || 0)
+    this.meditationMin = Math.floor((s.pendingMeditationSec || 0) / 60)
+    this.hrRange = s.hrMin > 0 || s.hrMax > 0 ? `${s.hrMin} / ${s.hrMax}` : '-- / --'
+    this.linhDia = s.standingLinhDia || 'Chưa có'
+    this.expMult = (s.expMultiplier || 1.0).toFixed(2)
+  }
+}
+</script>
+
+<style src="./sync.css"></style>

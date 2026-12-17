@@ -3,7 +3,9 @@ package com.example.howapp.ui
 import android.content.Context
 import android.location.Location
 import android.view.MotionEvent
+import android.widget.Toast
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -13,14 +15,17 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Explore
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Landscape
@@ -32,13 +37,17 @@ import androidx.compose.material.icons.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.MyLocation
+import androidx.compose.material.icons.filled.NearMe
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Sensors
 import androidx.compose.material.icons.filled.ViewInAr
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TextFieldDefaults
@@ -56,14 +65,23 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import com.example.howapp.R
 import com.example.howapp.data.map.EncounterType
+import com.example.howapp.data.map.LinhDiaPoiEntity
 import com.example.howapp.ui.theme.BgDark
+import com.example.howapp.ui.theme.ChaosColor
 import com.example.howapp.ui.theme.CyanEnergy
 import com.example.howapp.ui.theme.GoldTien
+import com.example.howapp.ui.theme.RedBlood
+import com.example.howapp.ui.theme.SurfaceDark
 import com.example.howapp.viewmodel.MapViewModel
 import com.example.howapp.viewmodel.PlayerBattleStats
 import com.example.howapp.viewmodel.SpawnUiModel
@@ -138,9 +156,11 @@ private class SmoothPositionTracker {
 @Composable
 fun MapScreen(mapViewModel: MapViewModel, stats: PlayerBattleStats) {
     val mapUiState by mapViewModel.uiState.collectAsState()
+    val context = LocalContext.current
     var searchQuery by remember { mutableStateOf("") }
     var showCheckDialog by remember { mutableStateOf(false) }
     var showMap3dLockedNotice by remember { mutableStateOf(false) }
+    var selectedLinhDiaForNav by remember { mutableStateOf<LinhDiaPoiEntity?>(null) }
 
     // Chỉ những thực thể trong bán kính radar quanh Đạo Hữu mới được hiển thị/tương tác.
     val spawnsInRadar = remember(mapUiState.nearbySpawns, mapUiState.currentLocation) {
@@ -272,6 +292,18 @@ fun MapScreen(mapViewModel: MapViewModel, stats: PlayerBattleStats) {
         }
     }
 
+    LaunchedEffect(lifecycleOwner, mapUiState.pinnedNavTarget?.id) {
+        if (mapUiState.pinnedNavTarget == null) return@LaunchedEffect
+        lifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            while (true) {
+                if (orientationTracker.hasReading && orientationTracker.azimuthDeg.isFinite()) {
+                    mapViewModel.updateNavigationCompassHeading(orientationTracker.azimuthDeg)
+                }
+                delay(500)
+            }
+        }
+    }
+
     // Camera nhảy tới địa danh vừa tìm hoặc mục tiêu di chuyển — chạy mỗi lần mapCameraTarget đổi.
     LaunchedEffect(mapUiState.mapCameraTarget) {
         mapUiState.mapCameraTarget?.let { target ->
@@ -307,6 +339,10 @@ fun MapScreen(mapViewModel: MapViewModel, stats: PlayerBattleStats) {
                 snippet = poi.realName ?: type.loreText
                 setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_BOTTOM)
                 icon = linhDiaMarkerIcon(mapView.context, type.emoji, elementLabelAndColor(type.qi).second.toArgb())
+                setOnMarkerClickListener { _, _ ->
+                    selectedLinhDiaForNav = poi
+                    true
+                }
             }
             spawnMarkers.add(marker)
             mapView.overlays.add(marker)
@@ -564,6 +600,102 @@ fun MapScreen(mapViewModel: MapViewModel, stats: PlayerBattleStats) {
             Text(label, color = color, fontSize = 10.sp, fontWeight = FontWeight.Bold)
         }
 
+        // --- Truy Tung Mi Band (kiểu Gnavi) ---
+        val activeNav = mapUiState.activeNavUpdate
+        if (activeNav != null) {
+            Surface(
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .padding(top = 114.dp, start = 12.dp, end = 112.dp)
+                    .widthIn(max = 320.dp)
+                    .testTag("gnavi_active_nav_hud"),
+                color = SurfaceDark.copy(alpha = 0.92f),
+                shape = RoundedCornerShape(14.dp),
+                border = BorderStroke(1.dp, CyanEnergy.copy(alpha = 0.7f))
+            ) {
+                Row(
+                    modifier = Modifier.padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = activeNav.arrow,
+                        color = CyanEnergy,
+                        fontSize = 20.sp,
+                        fontWeight = FontWeight.Black
+                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "${activeNav.distanceMeters}m • ${activeNav.targetEmoji} ${activeNav.targetName}",
+                            color = ChaosColor,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = "${activeNav.directionLabel} (~${activeNav.etaMinutes}p)",
+                            color = GoldTien,
+                            fontSize = 10.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    IconButton(
+                        onClick = { mapViewModel.clearNavigationTarget() },
+                        modifier = Modifier.testTag("gnavi_stop_nav_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Close,
+                            contentDescription = stringResource(R.string.gnavi_map_stop_track),
+                            tint = RedBlood,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                }
+            }
+        } else {
+            Surface(
+                onClick = {
+                    val pinned = mapViewModel.pinNearestNavigationTarget()
+                    if (!pinned) {
+                        Toast.makeText(
+                            context,
+                            "Chưa có Yêu Thú hoặc Linh Địa gần đây để Truy Tung.",
+                            Toast.LENGTH_SHORT
+                        ).show()
+                    }
+                },
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .padding(top = 114.dp, start = 12.dp)
+                    .heightIn(min = 48.dp)
+                    .testTag("gnavi_pin_nearest_button"),
+                color = SurfaceDark.copy(alpha = 0.85f),
+                shape = RoundedCornerShape(14.dp),
+                border = BorderStroke(1.dp, CyanEnergy.copy(alpha = 0.45f))
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.NearMe,
+                        contentDescription = stringResource(R.string.gnavi_map_pin_track),
+                        tint = CyanEnergy,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Text(
+                        text = stringResource(R.string.gnavi_map_pin_track),
+                        color = CyanEnergy,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            }
+        }
+
         // --- Cụm Thần Hành / D-Pad ---
         Column(Modifier.align(Alignment.BottomStart).padding(16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
             if (mapUiState.simulationMode) {
@@ -626,6 +758,59 @@ fun MapScreen(mapViewModel: MapViewModel, stats: PlayerBattleStats) {
         }
 
         // --- Dialogs / overlay theo trạng thái ---
+        selectedLinhDiaForNav?.let { poi ->
+            val type = poi.type
+            val displayTitle = poi.realName?.takeIf { it.isNotBlank() } ?: type?.displayName ?: "Linh Địa"
+            AlertDialog(
+                onDismissRequest = { selectedLinhDiaForNav = null },
+                title = { Text("${type?.emoji ?: "⛩️"} $displayTitle") },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        type?.let {
+                            Text(it.loreText, fontSize = 12.sp)
+                            Text(
+                                "Tu luyện ×${"%.2f".format(it.cultivationBonus)} · Cơ duyên ×${"%.2f".format(it.rarityBonus)}",
+                                color = GoldTien,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                        Text(
+                            "Ghim Truy Tung để đẩy mũi tên chỉ hướng và rung mốc 100m → 40m → 15m lên Mi Band 9.",
+                            fontSize = 11.sp
+                        )
+                    }
+                },
+                confirmButton = {
+                    Button(
+                        onClick = {
+                            mapViewModel.pinNavigationTarget(
+                                id = "poi:${poi.osmId}",
+                                name = displayTitle,
+                                emoji = type?.emoji ?: "⛩️",
+                                lat = poi.lat,
+                                lng = poi.lng
+                            )
+                            selectedLinhDiaForNav = null
+                        },
+                        modifier = Modifier.heightIn(min = 48.dp).testTag("gnavi_pin_linhdia_button"),
+                        colors = ButtonDefaults.buttonColors(containerColor = CyanEnergy)
+                    ) {
+                        Text(
+                            stringResource(R.string.gnavi_map_pin_track),
+                            color = BgDark,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = { selectedLinhDiaForNav = null }) {
+                        Text("ĐÓNG", color = Color.Gray)
+                    }
+                }
+            )
+        }
+
         if (showCheckDialog) {
             val loc = mapUiState.currentLocation
             AlertDialog(

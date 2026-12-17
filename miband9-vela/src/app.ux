@@ -1,0 +1,10 @@
+<script>
+export default {
+  onCreate() {
+    console.info('HowAPP Vela companion started')
+  },
+  onDestroy() {
+    console.info('HowAPP Vela companion stopped')
+  }
+}
+</script>

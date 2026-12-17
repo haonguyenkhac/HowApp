@@ -72,10 +72,26 @@ fun CultivationScreen(viewModel: CultivationViewModel, mapViewModel: MapViewMode
     // Hệ số linh địa nằm ở MapViewModel nhưng EXP do CultivationViewModel giữ — nối tại đây.
     LaunchedEffect(Unit) {
         viewModel.setLinhDiaBonusProvider { mapViewModel.currentLinhDiaCultivationBonus() }
+        viewModel.setStandingLinhDiaNameProvider {
+            val poi = mapViewModel.uiState.value.standingInLinhDia
+            poi?.realName?.takeIf { it.isNotBlank() } ?: poi?.type?.displayName ?: ""
+        }
+        viewModel.setNavCueProvider { mapViewModel.uiState.value.activeNavUpdate }
         viewModel.setPillConsumers(
             expBoost = { mapViewModel.consumeExpBoostIfActive() },
             tribulationShield = { mapViewModel.consumeTribulationShieldIfActive() }
         )
+    }
+
+    val notifContext = androidx.compose.ui.platform.LocalContext.current
+    LaunchedEffect(uiState.showBreakthrough, uiState.level) {
+        if (uiState.showBreakthrough) {
+            com.example.howapp.data.BandNotificationManager.notifyBreakthroughReady(
+                context = notifContext.applicationContext,
+                realmName = com.example.howapp.utils.RealmSystem.getFullRealmName(uiState.level),
+                level = uiState.level
+            )
+        }
     }
 
     // Slot ngự thú mở thêm theo Đại Cảnh Giới.

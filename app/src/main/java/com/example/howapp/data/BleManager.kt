@@ -34,6 +34,35 @@ class BleManager(
         return ContextCompat.checkSelfPermission(context, perm) == PackageManager.PERMISSION_GRANTED
     }
 
+    fun hasBluetoothConnectPermission(): Boolean = hasConnectPermission()
+
+    fun isBluetoothEnabled(): Boolean = runCatching { bluetoothAdapter?.isEnabled == true }.getOrDefault(false)
+
+    /**
+     * Trả về danh sách thiết bị Bluetooth đã ghép đôi trên điện thoại (giống cách Gnavi nhận diện
+     * Mi Band 9 đã kết nối qua Mi Fitness mà không cần Auth Key).
+     */
+    fun getBondedWearableDevices(): List<BluetoothDevice> {
+        val adapter = bluetoothAdapter ?: return emptyList()
+        if (!hasConnectPermission()) return emptyList()
+        return runCatching {
+            adapter.bondedDevices.orEmpty().sortedByDescending { device ->
+                val name = runCatching { device.name.orEmpty() }.getOrDefault("")
+                when {
+                    name.contains("Band 9", ignoreCase = true) ||
+                        name.contains("Xiaomi Smart Band", ignoreCase = true) -> 3
+                    name.contains("Xiaomi", ignoreCase = true) ||
+                        name.contains("Mi Band", ignoreCase = true) ||
+                        name.contains("Smart Band", ignoreCase = true) -> 2
+                    name.contains("Watch", ignoreCase = true) ||
+                        name.contains("Band", ignoreCase = true) ||
+                        name.contains("Redmi", ignoreCase = true) -> 1
+                    else -> 0
+                }
+            }
+        }.getOrElse { emptyList() }
+    }
+
     private fun hasConnectPermission(): Boolean {
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             ContextCompat.checkSelfPermission(context, Manifest.permission.BLUETOOTH_CONNECT) == PackageManager.PERMISSION_GRANTED
@@ -86,6 +115,22 @@ class BleManager(
             bluetoothAdapter?.bluetoothLeScanner?.stopScan(scanCallback)
         } catch (e: Exception) {
             Log.w("BleManager", "stopScan failed: ${e.message}")
+        }
+    }
+
+    fun connectByAddress(macAddress: String, authKey: String): Boolean {
+        val adapter = bluetoothAdapter ?: return false
+        if (!hasConnectPermission() || !BluetoothAdapter.checkBluetoothAddress(macAddress)) {
+            onConnectionStateChanged?.invoke("Chưa sẵn sàng kết nối BLE (kiểm tra quyền Bluetooth hoặc địa chỉ MAC).")
+            return false
+        }
+        return runCatching {
+            val device = adapter.getRemoteDevice(macAddress)
+            connectToDevice(device, authKey)
+            true
+        }.getOrElse {
+            onConnectionStateChanged?.invoke("Không thể khởi tạo kết nối BLE tới $macAddress.")
+            false
         }
     }
 

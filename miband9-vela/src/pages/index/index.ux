@@ -1,0 +1,251 @@
+<template>
+  <div class="root" style="border-color: {{accent}}">
+    <div class="clock-block">
+      <text class="phase" style="color: {{accent}}">{{phaseLabel}} • {{dateText}}</text>
+      <text class="hour">{{hourText}}</text>
+      <text class="minute" style="color: {{accent}}">{{minuteText}}</text>
+    </div>
+
+    <div class="realm-ring" style="border-color: {{accent}}; background-color: {{bgTint}}">
+      <text class="level" style="color: {{secondary}}">C.{{level}}</text>
+      <text class="major">{{majorRealm}}</text>
+      <text class="minor">{{minorRealm}}</text>
+      <text class="exp-text" style="color: {{accent}}">{{expPercent}}% EXP</text>
+      <text class="breakthrough" if="{{breakthroughReady}}">⚡ SẴN SÀNG ĐỘ KIẾP</text>
+    </div>
+
+    <div class="progress-track">
+      <div class="progress-fill" style="width: {{expPercent}}%; background-color: {{accent}}"></div>
+    </div>
+
+    <div class="metrics">
+      <text class="metric-main">{{displaySteps}} bước</text>
+      <text class="metric-sub">HR {{hrText}} • O2 {{spo2Text}}</text>
+      <text class="metric-hint" if="{{linhDiaText}}">{{linhDiaText}}</text>
+      <text class="metric-nav" if="{{navText}}">{{navText}}</text>
+      <text class="metric-hint" if="{{meditating}}">{{stillHint}} ({{meditationMinText}}p)</text>
+    </div>
+
+    <div class="actions">
+      <div class="btn-primary" style="border-color: {{accent}}; background-color: {{meditating ? accent : bgTint}}" onclick="toggleMeditation">
+        <text class="btn-text" style="color: {{meditating ? '#000000' : accent}}">
+          {{meditating ? 'DỪNG TỌA' : 'TĨNH TỌA'}}
+        </text>
+      </div>
+      <div class="btn-secondary" style="border-color: {{secondary}}" onclick="openSync">
+        <text class="btn-text" style="color: {{secondary}}">ĐỒNG BỘ</text>
+      </div>
+    </div>
+  </div>
+</template>
+
+<script>
+import router from '@system.router'
+import sensor from '@system.sensor'
+import vibrator from '@system.vibrator'
+import {
+  defaultState,
+  loadState,
+  saveState,
+  getRealmParts,
+  isYangHour,
+  pathPalette,
+  recordSensorSteps,
+  recordHeartRate,
+  recordStillSecond
+} from '../../common/cultivation'
+
+export default {
+  private: {
+    state: defaultState(),
+    clockTimer: null,
+    saveCounter: 0,
+    lastAccelMag: 9.8,
+    isStill: true,
+    meditating: false,
+    hourText: '00',
+    minuteText: '00',
+    dateText: '01/01',
+    phaseLabel: 'DƯƠNG',
+    accent: '#FACC15',
+    secondary: '#00FFFF',
+    bgTint: '#1F1B0B',
+    level: 1,
+    majorRealm: 'Luyện Khí',
+    minorRealm: 'Sơ Kỳ',
+    expPercent: 0,
+    breakthroughReady: false,
+    displaySteps: 0,
+    hrText: '--',
+    spo2Text: '--',
+    linhDiaText: '',
+    navText: '',
+    stillHint: 'Tâm tĩnh tụ khí',
+    meditationMinText: '0'
+  },
+
+  onShow() {
+    loadState((loaded) => {
+      this.state = loaded
+      this.refreshView()
+      this.updateClock()
+      this.startClock()
+      this.subscribeSensors()
+    })
+  },
+
+  onHide() {
+    this.stopClock()
+    this.unsubscribeSensors()
+    saveState(this.state)
+  },
+
+  onDestroy() {
+    this.stopClock()
+    this.unsubscribeSensors()
+    saveState(this.state)
+  },
+
+  startClock() {
+    this.stopClock()
+    this.clockTimer = setInterval(() => {
+      this.updateClock()
+      if (this.meditating && this.isStill) {
+        recordStillSecond(this.state)
+        this.saveCounter += 1
+        if (this.saveCounter >= 10) {
+          this.saveCounter = 0
+          saveState(this.state)
+        }
+        this.refreshView()
+      }
+    }, 1000)
+  },
+
+  stopClock() {
+    if (this.clockTimer) {
+      clearInterval(this.clockTimer)
+      this.clockTimer = null
+    }
+  },
+
+  updateClock() {
+    const now = new Date()
+    const h = now.getHours()
+    const m = now.getMinutes()
+    const d = now.getDate()
+    const mo = now.getMonth() + 1
+    this.hourText = (h < 10 ? '0' : '') + h
+    this.minuteText = (m < 10 ? '0' : '') + m
+    this.dateText = `${d < 10 ? '0' : ''}${d}/${mo < 10 ? '0' : ''}${mo}`
+    this.phaseLabel = isYangHour(h) ? 'DƯƠNG' : 'ÂM'
+  },
+
+  subscribeSensors() {
+    try {
+      if (sensor.subscribeStepCounter) {
+        sensor.subscribeStepCounter({
+          callback: (ret) => {
+            recordSensorSteps(this.state, ret && ret.steps)
+            this.refreshView()
+          },
+          fail: () => {}
+        })
+      }
+    } catch (e) {}
+
+    try {
+      if (sensor.subscribeHeartRate) {
+        sensor.subscribeHeartRate({
+          callback: (ret) => {
+            recordHeartRate(this.state, ret && ret.heartRate)
+            this.refreshView()
+          },
+          fail: () => {}
+        })
+      }
+    } catch (e) {}
+  },
+
+  unsubscribeSensors() {
+    try {
+      if (sensor.unsubscribeStepCounter) sensor.unsubscribeStepCounter()
+    } catch (e) {}
+    try {
+      if (sensor.unsubscribeHeartRate) sensor.unsubscribeHeartRate()
+    } catch (e) {}
+    this.stopAccelerometer()
+  },
+
+  startAccelerometer() {
+    try {
+      if (sensor.subscribeAccelerometer) {
+        sensor.subscribeAccelerometer({
+          interval: 'normal',
+          callback: (ret) => {
+            if (!ret) return
+            const mag = Math.sqrt(ret.x * ret.x + ret.y * ret.y + ret.z * ret.z)
+            const diff = Math.abs(mag - this.lastAccelMag)
+            this.lastAccelMag = mag
+            this.isStill = diff < 0.85
+            this.stillHint = this.isStill ? 'Tâm tĩnh tụ khí' : 'Giữ yên cổ tay'
+          },
+          fail: () => {
+            this.isStill = true
+            this.stillHint = 'Đang đếm tĩnh tọa'
+          }
+        })
+      }
+    } catch (e) {
+      this.isStill = true
+    }
+  },
+
+  stopAccelerometer() {
+    try {
+      if (sensor.unsubscribeAccelerometer) sensor.unsubscribeAccelerometer()
+    } catch (e) {}
+  },
+
+  toggleMeditation() {
+    this.meditating = !this.meditating
+    try {
+      vibrator.vibrate({ mode: 'short' })
+    } catch (e) {}
+    if (this.meditating) {
+      this.startAccelerometer()
+    } else {
+      this.stopAccelerometer()
+      saveState(this.state)
+    }
+    this.refreshView()
+  },
+
+  openSync() {
+    saveState(this.state)
+    router.push({ uri: '/pages/sync' })
+  },
+
+  refreshView() {
+    const s = this.state
+    const pal = pathPalette(s.path)
+    const parts = getRealmParts(s.level)
+    this.accent = pal.accent
+    this.secondary = pal.secondary
+    this.bgTint = pal.bgTint
+    this.level = s.level
+    this.majorRealm = parts.major
+    this.minorRealm = parts.minor
+    this.expPercent = Math.min(100, Math.max(0, Math.floor((s.totalExp / Math.max(1, s.expGoal)) * 100)))
+    this.breakthroughReady = Boolean(s.breakthroughReady)
+    this.displaySteps = s.syncedSteps + s.pendingDeltaSteps
+    this.hrText = s.heartRate > 0 ? String(s.heartRate) : '--'
+    this.spo2Text = s.spo2 > 0 ? `${s.spo2}%` : '--'
+    this.linhDiaText = s.standingLinhDia ? `⛩ ${s.standingLinhDia}` : ''
+    this.navText = s.navTarget ? `${s.navArrow || '⬆'} ${s.navDistanceMeters}m ${s.navTarget}` : ''
+    this.meditationMinText = String(Math.floor(s.pendingMeditationSec / 60))
+  }
+}
+</script>
+
+<style src="./index.css"></style>
