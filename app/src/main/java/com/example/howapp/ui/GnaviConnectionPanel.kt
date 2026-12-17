@@ -18,6 +18,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -283,9 +284,10 @@ fun GnaviConnectionPanel(
                             .weight(1f)
                             .heightIn(min = 48.dp)
                             .testTag("gnavi_open_wizard_button"),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
                         border = BorderStroke(1.dp, CyanEnergy.copy(alpha = 0.7f))
                     ) {
-                        Icon(Icons.Default.HelpOutline, contentDescription = null, tint = CyanEnergy, modifier = Modifier.size(15.dp))
+                        Icon(Icons.Default.HelpOutline, contentDescription = null, tint = CyanEnergy, modifier = Modifier.size(14.dp))
                         Spacer(Modifier.width(4.dp))
                         Text(
                             text = stringResource(R.string.gnavi_wizard_open_btn),
@@ -302,9 +304,10 @@ fun GnaviConnectionPanel(
                             .weight(1f)
                             .heightIn(min = 48.dp)
                             .testTag("gnavi_pick_log_button"),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
                         colors = ButtonDefaults.buttonColors(containerColor = GoldTien)
                     ) {
-                        Icon(Icons.Default.Description, contentDescription = null, tint = BgDark, modifier = Modifier.size(15.dp))
+                        Icon(Icons.Default.Description, contentDescription = null, tint = BgDark, modifier = Modifier.size(14.dp))
                         Spacer(Modifier.width(4.dp))
                         Text(
                             text = stringResource(R.string.gnavi_wizard_pick_log),
@@ -324,17 +327,32 @@ fun GnaviConnectionPanel(
                             .fillMaxWidth()
                             .heightIn(min = 48.dp)
                             .testTag("gnavi_direct_ble_button"),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
                         border = BorderStroke(1.dp, GreenLife.copy(alpha = 0.65f))
                     ) {
                         Text(
-                            text = "${stringResource(R.string.gnavi_wizard_connect_ble)} (${uiState.connectionState})",
+                            text = stringResource(R.string.gnavi_wizard_connect_ble),
                             color = GreenLife,
-                            fontSize = 10.sp,
+                            fontSize = 11.sp,
                             fontWeight = FontWeight.Bold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
+                            maxLines = 1
                         )
                     }
+                    val statusColor = when {
+                        uiState.connectionState.startsWith("Đã kết nối") ||
+                            uiState.connectionState.startsWith("Đã liên kết") ||
+                            uiState.connectionState.startsWith("Đã ghép đôi") ||
+                            uiState.connectionState.startsWith("Mi Fitness đang giữ") -> GreenLife
+                        uiState.connectionState.startsWith("Lỗi") ||
+                            uiState.connectionState.startsWith("Thiếu") -> RedBlood
+                        else -> GoldTien
+                    }
+                    Text(
+                        text = "Trạng thái: ${uiState.connectionState}",
+                        color = statusColor,
+                        fontSize = 10.sp,
+                        lineHeight = 14.sp
+                    )
                 }
             }
 

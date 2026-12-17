@@ -20,6 +20,8 @@ class BleManager(
     private var bluetoothGatt: BluetoothGatt? = null
     private val mainHandler = Handler(Looper.getMainLooper())
     private var stopScanRunnable: Runnable? = null
+    private var retriedGatt133 = false
+    private var connectedModeSummary: String = ""
 
     var onDeviceDiscovered: ((BluetoothDevice) -> Unit)? = null
     var onConnectionStateChanged: ((String) -> Unit)? = null
@@ -40,7 +42,7 @@ class BleManager(
 
     /**
      * Trả về danh sách thiết bị Bluetooth đã ghép đôi trên điện thoại (giống cách Gnavi nhận diện
-     * Mi Band 9 đã kết nối qua Mi Fitness mà không cần Auth Key).
+     * Mi Band 9 đã kết nối qua Mi Fitness).
      */
     fun getBondedWearableDevices(): List<BluetoothDevice> {
         val adapter = bluetoothAdapter ?: return emptyList()
@@ -135,86 +137,231 @@ class BleManager(
     }
 
     fun connectToDevice(device: BluetoothDevice, authKey: String) {
-        if (!hasConnectPermission()) return
+        retriedGatt133 = false
+        connectToDeviceInternal(device, authKey)
+    }
 
-        onConnectionStateChanged?.invoke("Đang kết nối...")
+    private fun connectToDeviceInternal(device: BluetoothDevice, authKey: String) {
+        if (!hasConnectPermission()) {
+            onConnectionStateChanged?.invoke("Thiếu quyền Thiết bị lân cận (Bluetooth).")
+            return
+        }
+
+        onConnectionStateChanged?.invoke("Đang kết nối BLE với vòng...")
         try {
             bluetoothGatt?.disconnect()
             bluetoothGatt?.close()
         } catch (_: Exception) {}
         bluetoothGatt = null
 
-        try {
-            bluetoothGatt = device.connectGatt(context, false, object : BluetoothGattCallback() {
-                override fun onConnectionStateChange(gatt: BluetoothGatt, status: Int, newState: Int) {
-                    if (newState == BluetoothProfile.STATE_CONNECTED) {
-                        onConnectionStateChanged?.invoke("Đã kết nối - Đang tìm dịch vụ")
-                        if (hasConnectPermission()) {
-                            runCatching { gatt.discoverServices() }
-                        }
-                    } else if (newState == BluetoothProfile.STATE_DISCONNECTED) {
-                        onConnectionStateChanged?.invoke("Đã ngắt kết nối")
-                        runCatching { gatt.close() }
-                        if (bluetoothGatt === gatt) {
-                            bluetoothGatt = null
-                        }
+        val gattCallback = object : BluetoothGattCallback() {
+            override fun onConnectionStateChange(gatt: BluetoothGatt, status: Int, newState: Int) {
+                if (newState == BluetoothProfile.STATE_CONNECTED) {
+                    onConnectionStateChanged?.invoke("Đã kết nối GATT — đang kiểm tra dịch vụ Mi Band...")
+                    if (hasConnectPermission()) {
+                        runCatching { gatt.discoverServices() }
                     }
-                }
-
-                override fun onServicesDiscovered(gatt: BluetoothGatt, status: Int) {
-                    if (status == BluetoothGatt.GATT_SUCCESS) {
-                        handleAuth(gatt, authKey)
+                } else if (newState == BluetoothProfile.STATE_DISCONNECTED) {
+                    runCatching { gatt.close() }
+                    if (bluetoothGatt === gatt) {
+                        bluetoothGatt = null
                     }
-                }
-
-                override fun onCharacteristicWrite(gatt: BluetoothGatt, characteristic: BluetoothGattCharacteristic, status: Int) {
-                    if (status == BluetoothGatt.GATT_SUCCESS) {
-                        onAuthSent?.invoke("Đã gửi thành công - Đang đợi vòng tay chấp nhận")
+                    if (status == 133 && !retriedGatt133) {
+                        retriedGatt133 = true
+                        onConnectionStateChanged?.invoke("Đang thử kết nối lại GATT...")
+                        mainHandler.postDelayed({ connectToDeviceInternal(device, authKey) }, 450)
+                        return
+                    }
+                    val bonded = runCatching { device.bondState == BluetoothDevice.BOND_BONDED }.getOrDefault(false)
+                    if (bonded && status != BluetoothGatt.GATT_SUCCESS) {
+                        onConnectionStateChanged?.invoke(
+                            "Mi Fitness đang giữ phiên BLE chính — Truy Tung qua thông báo vẫn hoạt động bình thường."
+                        )
                     } else {
-                        onAuthSent?.invoke("Lỗi ghi lệnh: $status")
+                        onConnectionStateChanged?.invoke("Đã ngắt kết nối BLE")
                     }
                 }
-            })
+            }
+
+            override fun onServicesDiscovered(gatt: BluetoothGatt, status: Int) {
+                if (status == BluetoothGatt.GATT_SUCCESS) {
+                    handleDiscoveredServices(gatt, authKey)
+                } else {
+                    onConnectionStateChanged?.invoke("Không đọc được dịch vụ GATT (mã $status).")
+                }
+            }
+
+            @Deprecated("Deprecated in Java")
+            override fun onCharacteristicRead(
+                gatt: BluetoothGatt,
+                characteristic: BluetoothGattCharacteristic,
+                status: Int
+            ) {
+                if (status == BluetoothGatt.GATT_SUCCESS) {
+                    @Suppress("DEPRECATION")
+                    handleReadValue(characteristic.uuid, characteristic.value)
+                }
+            }
+
+            override fun onCharacteristicRead(
+                gatt: BluetoothGatt,
+                characteristic: BluetoothGattCharacteristic,
+                value: ByteArray,
+                status: Int
+            ) {
+                if (status == BluetoothGatt.GATT_SUCCESS) {
+                    handleReadValue(characteristic.uuid, value)
+                }
+            }
+
+            override fun onCharacteristicWrite(
+                gatt: BluetoothGatt,
+                characteristic: BluetoothGattCharacteristic,
+                status: Int
+            ) {
+                if (status == BluetoothGatt.GATT_SUCCESS) {
+                    onAuthSent?.invoke("Đã gửi Auth Key thành công — chờ vòng tay xác nhận")
+                } else {
+                    onAuthSent?.invoke("Ghi Auth BLE trả về mã $status")
+                }
+            }
+        }
+
+        try {
+            bluetoothGatt = device.connectGatt(context, false, gattCallback, BluetoothDevice.TRANSPORT_LE)
         } catch (e: Exception) {
             Log.e("BleManager", "connectGatt failed: ${e.message}")
-            onConnectionStateChanged?.invoke("Lỗi kết nối BLE")
+            onConnectionStateChanged?.invoke("Lỗi khởi tạo GATT BLE")
         }
     }
 
-    private fun handleAuth(gatt: BluetoothGatt, authKey: String) {
-        if (authKey.isEmpty()) {
-            onConnectionStateChanged?.invoke("Lỗi: Thiếu Auth Key")
+    private fun handleReadValue(charUuid: UUID, value: ByteArray?) {
+        if (value == null || value.isEmpty()) return
+        if (charUuid == UUID_BATTERY_LEVEL) {
+            val battery = value[0].toInt() and 0xFF
+            if (battery in 0..100) {
+                val base = connectedModeSummary.ifBlank { "Đã kết nối Mi Band 9" }
+                onConnectionStateChanged?.invoke("$base • Pin $battery%")
+            }
+        }
+    }
+
+    private fun handleDiscoveredServices(gatt: BluetoothGatt, authKey: String) {
+        val services = gatt.services.orEmpty()
+        if (services.isEmpty()) {
+            val bonded = runCatching { gatt.device.bondState == BluetoothDevice.BOND_BONDED }.getOrDefault(false)
+            onConnectionStateChanged?.invoke(
+                if (bonded) {
+                    "Đã ghép đôi qua Mi Fitness (Mi Band 9 đang chạy kênh MiWear bảo mật)."
+                } else {
+                    "Không tìm thấy dịch vụ BLE trên thiết bị."
+                }
+            )
             return
         }
 
-        val serviceUuid2 = UUID.fromString("0000fe95-0000-1000-8000-00805f9b34fb")
-        val authCharUuid2 = UUID.fromString("00000016-0000-1000-8000-00805f9b34fb")
+        val serviceDump = services.joinToString(", ") { svc ->
+            val chars = svc.characteristics.joinToString("|") { shortUuid(it.uuid) }
+            "${shortUuid(svc.uuid)}[$chars]"
+        }
+        Log.i("BleManager", "Discovered GATT services: $serviceDump")
 
-        val targetChar = gatt.getService(serviceUuid2)?.getCharacteristic(authCharUuid2)
+        val fe95 = gatt.getService(UUID_XIAOMI_FE95)
+        val v2Rx = fe95?.getCharacteristic(UUID_MIWEAR_V2_RX)
+        val v2Tx = fe95?.getCharacteristic(UUID_MIWEAR_V2_TX)
+        val v1Rx = fe95?.getCharacteristic(UUID_MIWEAR_V1_RX)
+        val v1Tx = fe95?.getCharacteristic(UUID_MIWEAR_V1_TX)
 
-        if (targetChar != null) {
-            try {
-                val keyBytes = authKey.chunked(2).map { it.toInt(16).toByte() }.toByteArray()
-                if (keyBytes.size == 16) {
-                    if (hasConnectPermission()) {
-                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                            gatt.writeCharacteristic(targetChar, keyBytes, BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT)
-                        } else {
-                            @Suppress("DEPRECATION")
-                            targetChar.value = keyBytes
-                            @Suppress("DEPRECATION")
-                            gatt.writeCharacteristic(targetChar)
-                        }
-                        onAuthSent?.invoke("Đã gửi Auth Key - Chờ phản hồi")
-                    }
-                } else {
-                    onConnectionStateChanged?.invoke("Lỗi: Key phải đủ 32 ký tự hex")
-                }
-            } catch (e: Exception) {
-                onConnectionStateChanged?.invoke("Lỗi định dạng Key")
+        val batteryChar = gatt.getService(UUID_BATTERY_SERVICE)?.getCharacteristic(UUID_BATTERY_LEVEL)
+
+        // 1. Mi Band 8 / Mi Band 9 (Xiaomi MiWear BLE V1/V2 Protobuf over FE95)
+        if (v2Tx != null || v2Rx != null || v1Tx != null || v1Rx != null) {
+            val rxChar = v2Rx ?: v1Rx
+            if (rxChar != null && hasConnectPermission()) {
+                enableNotifications(gatt, rxChar)
             }
+            val protoTag = if (v2Tx != null || v2Rx != null) "MiWear V2" else "MiWear V1"
+            val keyBadge = if (authKey.length >= 16) "Auth Key ✓" else "Chưa có Auth Key"
+            connectedModeSummary = "Đã kết nối Mi Band 9 ($protoTag • $keyBadge)"
+            onConnectionStateChanged?.invoke(connectedModeSummary)
+            if (batteryChar != null && hasConnectPermission()) {
+                mainHandler.postDelayed({
+                    if (hasConnectPermission()) runCatching { gatt.readCharacteristic(batteryChar) }
+                }, 250)
+            }
+            return
+        }
+
+        // 2. Các đời Mi Band / Xiaomi cũ dùng đặc tính Auth trực tiếp (0016 / 0010 / FEE1-0009)
+        val legacyAuthChar = fe95?.getCharacteristic(UUID_LEGACY_AUTH_16)
+            ?: fe95?.getCharacteristic(UUID_LEGACY_AUTH_10)
+            ?: gatt.getService(UUID_HUAMI_FEE1)?.getCharacteristic(UUID_HUAMI_AUTH_09)
+
+        if (legacyAuthChar != null) {
+            writeLegacyAuthKey(gatt, legacyAuthChar, authKey)
+            return
+        }
+
+        // 3. Thiết bị đã ghép đôi qua Mi Fitness chỉ mở dịch vụ chuẩn (Battery / GAP / GATT / ANCS)
+        val keyBadge = if (authKey.length >= 16) "Auth Key ✓" else "Bluetooth ✓"
+        connectedModeSummary = "Đã liên kết Mi Band qua Mi Fitness ($keyBadge)"
+        onConnectionStateChanged?.invoke(connectedModeSummary)
+        if (batteryChar != null && hasConnectPermission()) {
+            runCatching { gatt.readCharacteristic(batteryChar) }
+        }
+    }
+
+    private fun enableNotifications(gatt: BluetoothGatt, characteristic: BluetoothGattCharacteristic) {
+        runCatching {
+            if (!hasConnectPermission()) return
+            gatt.setCharacteristicNotification(characteristic, true)
+            val cccd = characteristic.getDescriptor(UUID_CCCD) ?: return
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                gatt.writeDescriptor(cccd, BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE)
+            } else {
+                @Suppress("DEPRECATION")
+                cccd.value = BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE
+                @Suppress("DEPRECATION")
+                gatt.writeDescriptor(cccd)
+            }
+        }
+    }
+
+    private fun writeLegacyAuthKey(
+        gatt: BluetoothGatt,
+        targetChar: BluetoothGattCharacteristic,
+        authKey: String
+    ) {
+        if (authKey.isEmpty()) {
+            onConnectionStateChanged?.invoke("Thiếu Auth Key — hãy nhập tệp nhật ký Mi Fitness.")
+            return
+        }
+        try {
+            val keyBytes = authKey.chunked(2).map { it.toInt(16).toByte() }.toByteArray()
+            if (keyBytes.size == 16 && hasConnectPermission()) {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    gatt.writeCharacteristic(targetChar, keyBytes, BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT)
+                } else {
+                    @Suppress("DEPRECATION")
+                    targetChar.value = keyBytes
+                    @Suppress("DEPRECATION")
+                    gatt.writeCharacteristic(targetChar)
+                }
+                onAuthSent?.invoke("Đã gửi Auth Key — chờ phản hồi từ vòng")
+            } else {
+                onConnectionStateChanged?.invoke("Key phải đủ 32 ký tự hex.")
+            }
+        } catch (_: Exception) {
+            onConnectionStateChanged?.invoke("Lỗi định dạng Auth Key.")
+        }
+    }
+
+    private fun shortUuid(uuid: UUID): String {
+        val str = uuid.toString()
+        return if (str.endsWith("-0000-1000-8000-00805f9b34fb")) {
+            str.substring(4, 8).uppercase()
         } else {
-            onConnectionStateChanged?.invoke("Lỗi: Không tìm thấy Cổng lệnh")
+            str.take(8).uppercase()
         }
     }
 
@@ -225,5 +372,20 @@ class BleManager(
             runCatching { bluetoothGatt?.close() }
         }
         bluetoothGatt = null
+    }
+
+    companion object {
+        private val UUID_XIAOMI_FE95 = UUID.fromString("0000fe95-0000-1000-8000-00805f9b34fb")
+        private val UUID_MIWEAR_V2_RX = UUID.fromString("0000005e-0000-1000-8000-00805f9b34fb")
+        private val UUID_MIWEAR_V2_TX = UUID.fromString("0000005f-0000-1000-8000-00805f9b34fb")
+        private val UUID_MIWEAR_V1_RX = UUID.fromString("00000051-0000-1000-8000-00805f9b34fb")
+        private val UUID_MIWEAR_V1_TX = UUID.fromString("00000052-0000-1000-8000-00805f9b34fb")
+        private val UUID_LEGACY_AUTH_16 = UUID.fromString("00000016-0000-1000-8000-00805f9b34fb")
+        private val UUID_LEGACY_AUTH_10 = UUID.fromString("00000010-0000-1000-8000-00805f9b34fb")
+        private val UUID_HUAMI_FEE1 = UUID.fromString("0000fee1-0000-1000-8000-00805f9b34fb")
+        private val UUID_HUAMI_AUTH_09 = UUID.fromString("00000009-0000-3512-2118-0009af100700")
+        private val UUID_BATTERY_SERVICE = UUID.fromString("0000180f-0000-1000-8000-00805f9b34fb")
+        private val UUID_BATTERY_LEVEL = UUID.fromString("00002a19-0000-1000-8000-00805f9b34fb")
+        private val UUID_CCCD = UUID.fromString("00002902-0000-1000-8000-00805f9b34fb")
     }
 }

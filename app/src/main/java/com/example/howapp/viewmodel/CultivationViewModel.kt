@@ -233,6 +233,9 @@ class CultivationViewModel(
         bleManager.onConnectionStateChanged = { state ->
             _uiState.update { it.copy(connectionState = state) }
         }
+        bleManager.onAuthSent = { status ->
+            _uiState.update { it.copy(connectionState = status) }
+        }
     }
 
     fun triggerSync() {
