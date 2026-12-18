@@ -20,7 +20,8 @@ class BleManager(
     private var bluetoothGatt: BluetoothGatt? = null
     private val mainHandler = Handler(Looper.getMainLooper())
     private var stopScanRunnable: Runnable? = null
-    private var retriedGatt133 = false
+    private var connectTimeoutRunnable: Runnable? = null
+    private var retriedAltTransport = false
     private var connectedModeSummary: String = ""
 
     var onDeviceDiscovered: ((BluetoothDevice) -> Unit)? = null
@@ -39,6 +40,20 @@ class BleManager(
     fun hasBluetoothConnectPermission(): Boolean = hasConnectPermission()
 
     fun isBluetoothEnabled(): Boolean = runCatching { bluetoothAdapter?.isEnabled == true }.getOrDefault(false)
+
+    /**
+     * Kiểm tra xem thiết bị có đang ở trạng thái kết nối GATT ở tầng hệ thống Android hay không
+     * (ví dụ Mi Fitness đang giữ phiên kết nối).
+     */
+    fun isDeviceGattConnectedInSystem(macAddress: String): Boolean {
+        if (!hasConnectPermission() || !BluetoothAdapter.checkBluetoothAddress(macAddress)) return false
+        return runCatching {
+            val adapter = bluetoothAdapter ?: return false
+            val device = adapter.getRemoteDevice(macAddress)
+            val btManager = context.getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager
+            btManager?.getConnectionState(device, BluetoothProfile.GATT) == BluetoothProfile.STATE_CONNECTED
+        }.getOrDefault(false)
+    }
 
     /**
      * Trả về danh sách thiết bị Bluetooth đã ghép đôi trên điện thoại (giống cách Gnavi nhận diện
@@ -137,16 +152,22 @@ class BleManager(
     }
 
     fun connectToDevice(device: BluetoothDevice, authKey: String) {
-        retriedGatt133 = false
-        connectToDeviceInternal(device, authKey)
+        retriedAltTransport = false
+        connectToDeviceInternal(device, authKey, transport = BluetoothDevice.TRANSPORT_AUTO)
     }
 
-    private fun connectToDeviceInternal(device: BluetoothDevice, authKey: String) {
+    private fun cancelConnectTimeout() {
+        connectTimeoutRunnable?.let { mainHandler.removeCallbacks(it) }
+        connectTimeoutRunnable = null
+    }
+
+    private fun connectToDeviceInternal(device: BluetoothDevice, authKey: String, transport: Int) {
         if (!hasConnectPermission()) {
             onConnectionStateChanged?.invoke("Thiếu quyền Thiết bị lân cận (Bluetooth).")
             return
         }
 
+        cancelConnectTimeout()
         onConnectionStateChanged?.invoke("Đang kết nối BLE với vòng...")
         try {
             bluetoothGatt?.disconnect()
@@ -156,6 +177,7 @@ class BleManager(
 
         val gattCallback = object : BluetoothGattCallback() {
             override fun onConnectionStateChange(gatt: BluetoothGatt, status: Int, newState: Int) {
+                cancelConnectTimeout()
                 if (newState == BluetoothProfile.STATE_CONNECTED) {
                     onConnectionStateChanged?.invoke("Đã kết nối GATT — đang kiểm tra dịch vụ Mi Band...")
                     if (hasConnectPermission()) {
@@ -166,24 +188,30 @@ class BleManager(
                     if (bluetoothGatt === gatt) {
                         bluetoothGatt = null
                     }
-                    if (status == 133 && !retriedGatt133) {
-                        retriedGatt133 = true
-                        onConnectionStateChanged?.invoke("Đang thử kết nối lại GATT...")
-                        mainHandler.postDelayed({ connectToDeviceInternal(device, authKey) }, 450)
+                    if ((status == 133 || status == 8 || status == 19 || status == 257) && !retriedAltTransport) {
+                        retriedAltTransport = true
+                        val nextTransport = if (transport == BluetoothDevice.TRANSPORT_AUTO) {
+                            BluetoothDevice.TRANSPORT_LE
+                        } else {
+                            BluetoothDevice.TRANSPORT_AUTO
+                        }
+                        onConnectionStateChanged?.invoke("Đang thử kết nối lại GATT (mã $status)...")
+                        mainHandler.postDelayed({ connectToDeviceInternal(device, authKey, nextTransport) }, 450)
                         return
                     }
                     val bonded = runCatching { device.bondState == BluetoothDevice.BOND_BONDED }.getOrDefault(false)
                     if (bonded && status != BluetoothGatt.GATT_SUCCESS) {
                         onConnectionStateChanged?.invoke(
-                            "Mi Fitness đang giữ phiên BLE chính — Truy Tung qua thông báo vẫn hoạt động bình thường."
+                            "Mi Fitness đang giữ phiên BLE chính (mã $status) — Truy Tung qua thông báo vẫn chạy, hoặc Buộc dừng Mi Fitness để chiếm BLE trực tiếp."
                         )
                     } else {
-                        onConnectionStateChanged?.invoke("Đã ngắt kết nối BLE")
+                        onConnectionStateChanged?.invoke("Đã ngắt kết nối BLE (mã $status)")
                     }
                 }
             }
 
             override fun onServicesDiscovered(gatt: BluetoothGatt, status: Int) {
+                cancelConnectTimeout()
                 if (status == BluetoothGatt.GATT_SUCCESS) {
                     handleDiscoveredServices(gatt, authKey)
                 } else {
@@ -227,9 +255,32 @@ class BleManager(
             }
         }
 
+        val timeoutRunnable = Runnable {
+            if (bluetoothGatt != null) {
+                runCatching {
+                    if (hasConnectPermission()) {
+                        bluetoothGatt?.disconnect()
+                        bluetoothGatt?.close()
+                    }
+                }
+                bluetoothGatt = null
+            }
+            val alreadyInSystem = isDeviceGattConnectedInSystem(runCatching { device.address }.getOrDefault(""))
+            onConnectionStateChanged?.invoke(
+                if (alreadyInSystem) {
+                    "Mi Fitness đang giữ kết nối BLE độc quyền — bấm 'Cài đặt Mi Fitness' để Buộc dừng nếu muốn BLE trực tiếp, hoặc dùng ngay Truy Tung qua thông báo."
+                } else {
+                    "Hết thời gian chờ BLE (8s) — vòng đang bận với Mi Fitness hoặc ở ngoài tầm."
+                }
+            )
+        }
+        connectTimeoutRunnable = timeoutRunnable
+        mainHandler.postDelayed(timeoutRunnable, 8000)
+
         try {
-            bluetoothGatt = device.connectGatt(context, false, gattCallback, BluetoothDevice.TRANSPORT_LE)
+            bluetoothGatt = device.connectGatt(context, false, gattCallback, transport)
         } catch (e: Exception) {
+            cancelConnectTimeout()
             Log.e("BleManager", "connectGatt failed: ${e.message}")
             onConnectionStateChanged?.invoke("Lỗi khởi tạo GATT BLE")
         }
@@ -304,7 +355,8 @@ class BleManager(
 
         // 3. Thiết bị đã ghép đôi qua Mi Fitness chỉ mở dịch vụ chuẩn (Battery / GAP / GATT / ANCS)
         val keyBadge = if (authKey.length >= 16) "Auth Key ✓" else "Bluetooth ✓"
-        connectedModeSummary = "Đã liên kết Mi Band qua Mi Fitness ($keyBadge)"
+        val shortList = services.joinToString(",") { shortUuid(it.uuid) }
+        connectedModeSummary = "Đã liên kết Mi Band qua Mi Fitness ($keyBadge • $shortList)"
         onConnectionStateChanged?.invoke(connectedModeSummary)
         if (batteryChar != null && hasConnectPermission()) {
             runCatching { gatt.readCharacteristic(batteryChar) }
@@ -367,6 +419,7 @@ class BleManager(
 
     fun disconnect() {
         stopScan()
+        cancelConnectTimeout()
         if (hasConnectPermission()) {
             runCatching { bluetoothGatt?.disconnect() }
             runCatching { bluetoothGatt?.close() }

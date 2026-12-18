@@ -644,12 +644,21 @@ class CultivationViewModel(
                 .apply()
         }
 
+        val resolvedAddr = autoBand?.address ?: current.gnaviBandAddress
+        val systemConnected = resolvedAddr.isNotBlank() && bleManager.isDeviceGattConnectedInSystem(resolvedAddr)
+        val updatedConnState = if (systemConnected && current.connectionState == "Chưa kết nối") {
+            "Đang kết nối trên máy qua Mi Fitness (Bluetooth ✓)"
+        } else {
+            current.connectionState
+        }
+
         _uiState.value = current.copy(
             bondedWearables = list,
             hasBluetoothConnectPerm = bleManager.hasBluetoothConnectPermission(),
             isBluetoothEnabled = bleManager.isBluetoothEnabled(),
             gnaviBandName = autoBand?.name ?: current.gnaviBandName,
-            gnaviBandAddress = autoBand?.address ?: current.gnaviBandAddress
+            gnaviBandAddress = resolvedAddr,
+            connectionState = updatedConnState
         )
     }
 

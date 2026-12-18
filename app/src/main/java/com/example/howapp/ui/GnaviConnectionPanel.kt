@@ -340,9 +340,9 @@ fun GnaviConnectionPanel(
                     }
                     val statusColor = when {
                         uiState.connectionState.startsWith("Đã kết nối") ||
+                            uiState.connectionState.startsWith("Đang kết nối trên máy") ||
                             uiState.connectionState.startsWith("Đã liên kết") ||
-                            uiState.connectionState.startsWith("Đã ghép đôi") ||
-                            uiState.connectionState.startsWith("Mi Fitness đang giữ") -> GreenLife
+                            uiState.connectionState.startsWith("Đã ghép đôi") -> GreenLife
                         uiState.connectionState.startsWith("Lỗi") ||
                             uiState.connectionState.startsWith("Thiếu") -> RedBlood
                         else -> GoldTien
@@ -353,6 +353,39 @@ fun GnaviConnectionPanel(
                         fontSize = 10.sp,
                         lineHeight = 14.sp
                     )
+                    val showMiFitnessForceStop = miFitnessInstalled && (
+                        uiState.connectionState.contains("Mi Fitness đang giữ") ||
+                            uiState.connectionState.contains("Hết thời gian chờ BLE") ||
+                            uiState.connectionState.contains("mã 133")
+                        )
+                    if (showMiFitnessForceStop) {
+                        OutlinedButton(
+                            onClick = {
+                                runCatching {
+                                    context.startActivity(
+                                        Intent(
+                                            Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                                            Uri.parse("package:$MI_FITNESS_PACKAGE")
+                                        )
+                                    )
+                                }
+                            },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .testTag("gnavi_force_stop_mifit_button"),
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                            border = BorderStroke(1.dp, GoldTien.copy(alpha = 0.65f))
+                        ) {
+                            Text(
+                                text = "Mở Cài đặt Mi Fitness (Buộc dừng nếu muốn BLE trực tiếp)",
+                                color = GoldTien,
+                                fontSize = 10.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
                 }
             }
 
