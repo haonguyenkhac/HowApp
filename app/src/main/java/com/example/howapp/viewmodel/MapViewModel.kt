@@ -269,7 +269,6 @@ class MapViewModel(
         }
         viewModelScope.launch {
             LocationTrackingService.currentLocation
-                .catch { Log.w("MapViewModel", "currentLocation error: ${it.message}") }
                 .collect { location ->
                     if (!_uiState.value.simulationMode) {
                         location?.let {

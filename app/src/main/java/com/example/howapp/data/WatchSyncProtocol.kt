@@ -101,6 +101,74 @@ object WatchSyncProtocol {
                 put("ts", timestamp)
             }.toString()
         }
+
+        /**
+         * Gói JSON nén (khóa 2 ký tự, bỏ trường mặc định/rỗng) giúp giảm đáng kể
+         * dung lượng gói tin truyền qua BLE / cầu nối và tiết kiệm pin trên Mi Band 9.
+         */
+        fun toCompactJsonString(): String {
+            return JSONObject().apply {
+                put("v", PROTOCOL_VERSION)
+                put("t", "S")
+                put("lv", level.coerceAtLeast(1))
+                put("xp", kotlin.math.round(totalExp.coerceAtLeast(0f)).toInt())
+                put("xg", kotlin.math.round(expGoal.coerceAtLeast(1f)).toInt())
+                put("pa", path.take(1))
+                put("xm", kotlin.math.round(expMultiplier.coerceIn(0.1f, 20f) * 100.0) / 100.0)
+                if (steps > 0) put("st", steps)
+                if (heartRate > 0) put("hr", heartRate.coerceIn(0, MAX_HEART_RATE))
+                if (spo2 > 0) put("o2", spo2.coerceIn(0, 100))
+                if (standingLinhDia.isNotBlank()) put("ld", standingLinhDia.take(28))
+                if (breakthroughReady) put("br", 1)
+                if (navTarget.isNotBlank()) {
+                    put("nt", navTarget.take(28))
+                    if (navArrow.isNotBlank()) put("na", navArrow.take(2))
+                    put("nd", navDistanceMeters.coerceAtLeast(0))
+                    if (navEtaMinutes > 0) put("ne", navEtaMinutes)
+                    if (navMilestone.isNotBlank()) put("nm", navMilestone.take(12))
+                }
+                put("ts", timestamp)
+            }.toString()
+        }
+
+        /**
+         * Băm nội dung ngữ nghĩa (bỏ qua timestamp) để tránh gửi lại gói tin trùng lặp.
+         */
+        fun contentSignature(): String {
+            val raw = listOf(
+                level,
+                kotlin.math.round(totalExp).toInt(),
+                kotlin.math.round(expGoal).toInt(),
+                path,
+                kotlin.math.round(expMultiplier * 100f).toInt(),
+                steps,
+                heartRate,
+                spo2,
+                standingLinhDia,
+                breakthroughReady,
+                navTarget,
+                navArrow,
+                navDistanceMeters,
+                navMilestone
+            ).joinToString("|")
+            val digest = MessageDigest.getInstance("SHA-256").digest(raw.toByteArray(Charsets.UTF_8))
+            return digest.take(8).joinToString("") { "%02x".format(it) }
+        }
+    }
+
+    const val MIN_AUTO_PUSH_INTERVAL_MS = 3_000L
+
+    fun shouldTransmit(
+        previousSignature: String?,
+        newSignature: String,
+        lastSentMs: Long,
+        nowMs: Long,
+        minIntervalMs: Long = MIN_AUTO_PUSH_INTERVAL_MS,
+        urgent: Boolean = false
+    ): Boolean {
+        if (urgent || previousSignature == null) return true
+        if (previousSignature == newSignature) return false
+        return (nowMs - lastSentMs) >= minIntervalMs
     }
 
     data class WatchReport(

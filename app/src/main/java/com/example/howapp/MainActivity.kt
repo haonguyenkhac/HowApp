@@ -140,6 +140,9 @@ class MainActivity : FragmentActivity(), AndroidFragmentApplication.Callbacks {
                 }
             }
         )
+        LaunchedEffect(viewModel) {
+            viewModel.attachAppContext(context.applicationContext)
+        }
         val targetTab = pendingOpenTab
         LaunchedEffect(targetTab) {
             if (targetTab != null) {

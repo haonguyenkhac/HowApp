@@ -4,7 +4,7 @@
     <string name="notif_channel_band_gps_desc">Thông báo Yêu Thú, Linh Thú, Kỳ Ngộ và Linh Địa gần bạn để rung trên vòng tay.</string>
     <string name="notif_channel_band_cultivation_name">Cảnh báo Tu Luyện Mi Band</string>
     <string name="notif_channel_band_cultivation_desc">Nhắc Độ Kiếp đột phá và kiểm tra kết nối thông báo tới Mi Band 9.</string>
-    <string name="miband_section_title">MI BAND 9 (VELA .RPK)</string>
+    <string name="miband_section_title">3. MẶT ĐỒNG HỒ VELA (.RPK)</string>
     <string name="miband_section_subtitle">Mặt đồng hồ tối giản + màn dẫn đường riêng (v1.1.0).</string>
     <string name="miband_alerts_toggle_title">Cảnh báo GPS &amp; Độ Kiếp</string>
     <string name="miband_alerts_toggle_desc">Bật HowAPP trong Mi Fitness → Thông báo ứng dụng.</string>
@@ -23,8 +23,8 @@
     <string name="miband_ble_auth_label">Auth Key (32 hex)</string>
     <string name="notif_channel_gnavi_nav_name">Dẫn đường Truy Tung (Gnavi)</string>
     <string name="notif_channel_gnavi_nav_desc">Mũi tên chỉ hướng, khoảng cách và rung theo mốc trên Mi Band 9.</string>
-    <string name="gnavi_card_title">KẾT NỐI MI BAND 9 (GNAVI)</string>
-    <string name="gnavi_card_desc">Lấy Auth Key từ wearablelog + đẩy chỉ dẫn qua Mi Fitness.</string>
+    <string name="gnavi_card_title">2. KẾT NỐI MI BAND 9</string>
+    <string name="gnavi_card_desc">1 luồng duy nhất qua Mi Fitness • Khóa BLE/Auth Key nằm trong mục Nâng cao.</string>
     <string name="gnavi_btn_find_bonded">Quét vòng</string>
     <string name="gnavi_btn_open_mi_fitness">Mở Mi Fitness</string>
     <string name="gnavi_btn_open_bluetooth">Mở Bluetooth</string>

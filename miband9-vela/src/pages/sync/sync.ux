@@ -34,7 +34,8 @@ import {
   saveState,
   formatSyncAge,
   buildWatchReport,
-  applySyncSnapshot
+  applySyncSnapshot,
+  isSyncStatePayload
 } from '../../common/cultivation'
 
 const SYNC_TIMEOUT_MS = 8000
@@ -77,7 +78,7 @@ export default {
         try {
           const raw = event && event.data
           const parsed = typeof raw === 'string' ? JSON.parse(raw) : raw
-          if (parsed && parsed.type === 'SYNC_STATE') {
+          if (isSyncStatePayload(parsed)) {
             const res = applySyncSnapshot(this.state, parsed)
             this.state = res.state
             saveState(this.state)

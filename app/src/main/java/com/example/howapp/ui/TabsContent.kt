@@ -584,83 +584,33 @@ fun TabCaiDat(uiState: CultivationUiState, viewModel: CultivationViewModel, heal
                         PermissionController.createRequestPermissionResultContract()
                     ) { viewModel.checkHealthPermissions() }
 
-                    Text("Phương thức đồng bộ:", color = Color.Gray, fontSize = 12.sp)
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    // 1. Dữ liệu sức khỏe (Band → App) qua Health Connect
+                    Text(
+                        text = "1. DỮ LIỆU SỨC KHỎE (HEALTH CONNECT)",
+                        color = CyanEnergy,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = 0.6.sp
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    HealthConnectStatusSection(healthConnectStatus)
+                    if (!uiState.hasHealthPermissions) {
+                        Spacer(Modifier.height(8.dp))
                         Button(
-                            onClick = { viewModel.updateSyncMode(0) },
-                            modifier = Modifier.weight(1f).heightIn(min = 48.dp),
-                            colors = ButtonDefaults.buttonColors(containerColor = if (uiState.syncMode == 0) CyanEnergy else Color.DarkGray)
-                        ) { Text("Health Connect", fontSize = 10.sp, color = if (uiState.syncMode == 0) Color.Black else Color.White, maxLines = 1) }
-                        Button(
-                            onClick = { viewModel.updateSyncMode(2) },
-                            modifier = Modifier.weight(1f).heightIn(min = 48.dp),
-                            colors = ButtonDefaults.buttonColors(containerColor = if (uiState.syncMode == 2) GreenLife else Color.DarkGray)
-                        ) { Text("Gnavi (Band 9)", fontSize = 10.sp, color = if (uiState.syncMode == 2) Color.Black else Color.White, maxLines = 1) }
-                        Button(
-                            onClick = { viewModel.updateSyncMode(1) },
-                            modifier = Modifier.weight(1f).heightIn(min = 48.dp),
-                            colors = ButtonDefaults.buttonColors(containerColor = if (uiState.syncMode == 1) GoldTien else Color.DarkGray)
-                        ) { Text("BLE Auth Key", fontSize = 10.sp, color = if (uiState.syncMode == 1) Color.Black else Color.White, maxLines = 1) }
-                    }
-                    when (uiState.syncMode) {
-                        0 -> {
-                            HealthConnectStatusSection(healthConnectStatus)
-                            if (!uiState.hasHealthPermissions) {
-                                Spacer(Modifier.height(8.dp))
-                                Button(
-                                    onClick = { runCatching { permissionLauncher.launch(viewModel.healthManager.healthPermissions) } },
-                                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
-                                    colors = ButtonDefaults.buttonColors(containerColor = RedBlood.copy(0.2f)),
-                                    border = BorderStroke(1.dp, RedBlood)
-                                ) {
-                                    Text("CẤP QUYỀN TRUY CẬP DỮ LIỆU", color = RedBlood, fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                                }
-                            }
-                        }
-                        2 -> {
-                            GnaviConnectionPanel(uiState = uiState, viewModel = viewModel)
-                        }
-                        else -> {
-                            Text("Thiết bị: ${uiState.selectedBleDeviceAddress.ifEmpty { "Chưa chọn" }}", color = GoldTien, fontSize = 11.sp)
-                            Text("Trạng thái: ${uiState.connectionState}", color = Color.Gray, fontSize = 10.sp)
-                            Spacer(Modifier.height(6.dp))
-                            OutlinedTextField(
-                                value = uiState.bleAuthKey,
-                                onValueChange = { viewModel.updateBleAuthKey(it.trim()) },
-                                modifier = Modifier.fillMaxWidth(),
-                                label = { Text(androidx.compose.ui.res.stringResource(com.example.howapp.R.string.miband_ble_auth_label), fontSize = 10.sp) },
-                                singleLine = true
-                            )
-                            Spacer(Modifier.height(6.dp))
-                            Button(
-                                onClick = { viewModel.startBleScan() },
-                                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
-                                colors = ButtonDefaults.buttonColors(containerColor = Color.DarkGray)
-                            ) {
-                                Text(if (uiState.isScanning) "Đang quét BLE..." else "Quét thiết bị", color = GoldTien)
-                            }
-                            if (uiState.discoveredDevices.isNotEmpty()) {
-                                Spacer(Modifier.height(6.dp))
-                                uiState.discoveredDevices.take(6).forEach { device ->
-                                    val label = remember(device) {
-                                        runCatching { "${device.name ?: "Thiết bị BLE"} (${device.address})" }
-                                            .getOrDefault(device.address)
-                                    }
-                                    OutlinedButton(
-                                        onClick = { viewModel.connectToBleDevice(device) },
-                                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(vertical = 2.dp),
-                                        border = BorderStroke(1.dp, GoldTien.copy(alpha = 0.35f))
-                                    ) {
-                                        Text(label, color = ChaosColor, fontSize = 10.sp, maxLines = 1)
-                                    }
-                                }
-                            }
+                            onClick = { runCatching { permissionLauncher.launch(viewModel.healthManager.healthPermissions) } },
+                            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = RedBlood.copy(0.2f)),
+                            border = BorderStroke(1.dp, RedBlood)
+                        ) {
+                            Text("CẤP QUYỀN DỮ LIỆU SỨC KHỎE", color = RedBlood, fontSize = 12.sp, fontWeight = FontWeight.Bold)
                         }
                     }
-                    if (uiState.syncMode != 2) {
-                        Spacer(Modifier.height(10.dp))
-                        GnaviConnectionPanel(uiState = uiState, viewModel = viewModel)
-                    }
+
+                    // 2. Kết nối Mi Band 9 duy nhất (thông báo/chỉ đường + khóa BLE/Auth Key gộp gọn)
+                    Spacer(Modifier.height(14.dp))
+                    GnaviConnectionPanel(uiState = uiState, viewModel = viewModel)
+
+                    // 3. Mặt đồng hồ động & đồng bộ 2 chiều Vela .rpk
                     MiBand9CompanionSection(uiState = uiState, viewModel = viewModel)
                 }
                 2 -> {

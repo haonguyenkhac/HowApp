@@ -67,4 +67,40 @@ class GnaviNavigationTrackerTest {
         assertTrue(pushMilestone)
         assertTrue(vibeMilestone)
     }
+
+    @Test
+    fun adaptiveDistanceTiersThrottleFarAndPrioritizeNear() {
+        val farPrev = GnaviNavigationTracker.LastPushSnapshot(
+            targetId = "poi_2",
+            distanceMeters = 200,
+            arrow = "↑",
+            milestone = GnaviNavigationTracker.MilestoneTier.FAR,
+            timestampMs = 10_000L
+        )
+        val farUpdate = GnaviNavigationTracker.NavUpdate(
+            targetId = "poi_2",
+            targetName = "Cổ Thụ",
+            targetEmoji = "⛩",
+            distanceMeters = 180,
+            arrow = "↑",
+            directionLabel = "Đi thẳng",
+            etaMinutes = 3,
+            milestone = GnaviNavigationTracker.MilestoneTier.FAR
+        )
+        assertEquals(false to false, GnaviNavigationTracker.evaluatePush(farPrev, farUpdate, 15_000L))
+        assertEquals(
+            true to false,
+            GnaviNavigationTracker.evaluatePush(farPrev, farUpdate.copy(distanceMeters = 175), 22_000L)
+        )
+
+        val nearPrev = farPrev.copy(
+            distanceMeters = 35,
+            milestone = GnaviNavigationTracker.MilestoneTier.NEAR
+        )
+        val nearUpdate = farUpdate.copy(
+            distanceMeters = 27,
+            milestone = GnaviNavigationTracker.MilestoneTier.NEAR
+        )
+        assertEquals(true to false, GnaviNavigationTracker.evaluatePush(nearPrev, nearUpdate, 14_000L))
+    }
 }

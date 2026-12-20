@@ -197,35 +197,52 @@ export function buildWatchReport(state) {
   }
 }
 
+function expandPath(code) {
+  if (code === 'D') return 'DEMONIC'
+  if (code === 'C') return 'CHAOS'
+  if (code === 'O') return 'ORTHODOX'
+  return code
+}
+
+export function isSyncStatePayload(payload) {
+  return Boolean(payload && (payload.type === 'SYNC_STATE' || payload.t === 'S'))
+}
+
 /**
- * Áp dụng gói SYNC_STATE gửi từ HowAPP Android.
+ * Áp dụng gói SYNC_STATE (cả bản đầy đủ lẫn bản nén khóa 2 ký tự) gửi từ HowAPP Android.
  * Trả về { state, navMilestoneAdvanced } để rung thông báo khi tiến gần mục tiêu.
  */
 export function applySyncSnapshot(state, payload) {
-  if (!payload || payload.type !== 'SYNC_STATE') {
+  if (!isSyncStatePayload(payload)) {
     return { state, navMilestoneAdvanced: false }
   }
   const prevMilestone = state.navMilestone || ''
 
   state.userName = payload.userName || state.userName
-  state.level = Math.max(1, Number(payload.level) || state.level)
-  state.totalExp = Math.max(0, Number(payload.totalExp) || 0)
-  state.expGoal = Math.max(1, Number(payload.expGoal) || 1000)
-  state.path = payload.path || state.path
+  state.level = Math.max(1, Number(payload.level ?? payload.lv) || state.level)
+  state.totalExp = Math.max(0, Number(payload.totalExp ?? payload.xp) || 0)
+  state.expGoal = Math.max(1, Number(payload.expGoal ?? payload.xg) || 1000)
+  const rawPath = payload.path || expandPath(payload.pa)
+  if (rawPath) state.path = rawPath
   state.dominantQi = payload.dominantQi || state.dominantQi
-  state.expMultiplier = Math.max(0.1, Number(payload.expMultiplier) || 1.0)
-  state.syncedSteps = Math.max(0, Number(payload.steps) || 0)
-  if (Number(payload.heartRate) > 0) state.heartRate = Number(payload.heartRate)
-  if (Number(payload.spo2) > 0) state.spo2 = Number(payload.spo2)
-  state.standingLinhDia = payload.standingLinhDia || ''
-  state.weatherName = payload.weatherName || 'Bình Lặng'
-  state.breakthroughReady = Boolean(payload.breakthroughReady)
-  state.navTarget = payload.navTarget || ''
-  state.navArrow = payload.navTarget ? sanitizeArrow(payload.navArrow) : ''
-  state.navDistanceMeters = payload.navTarget ? Math.max(0, Number(payload.navDistanceMeters) || 0) : 0
-  state.navHint = payload.navTarget ? (payload.navHint || '') : ''
-  state.navEtaMinutes = payload.navTarget ? Math.max(0, Number(payload.navEtaMinutes) || 0) : 0
-  state.navMilestone = payload.navTarget ? (payload.navMilestone || inferMilestone(state.navDistanceMeters)) : ''
+  state.expMultiplier = Math.max(0.1, Number(payload.expMultiplier ?? payload.xm) || 1.0)
+  const nextSteps = Number(payload.steps ?? payload.st)
+  if (!Number.isNaN(nextSteps) && nextSteps >= 0) state.syncedSteps = nextSteps
+  const nextHr = Number(payload.heartRate ?? payload.hr)
+  if (nextHr > 0) state.heartRate = nextHr
+  const nextSpo2 = Number(payload.spo2 ?? payload.o2)
+  if (nextSpo2 > 0) state.spo2 = nextSpo2
+  state.standingLinhDia = payload.standingLinhDia ?? payload.ld ?? ''
+  if (payload.weatherName) state.weatherName = payload.weatherName
+  state.breakthroughReady = Boolean(payload.breakthroughReady ?? payload.br)
+
+  const navTarget = payload.navTarget ?? payload.nt ?? ''
+  state.navTarget = navTarget
+  state.navArrow = navTarget ? sanitizeArrow(payload.navArrow ?? payload.na) : ''
+  state.navDistanceMeters = navTarget ? Math.max(0, Number(payload.navDistanceMeters ?? payload.nd) || 0) : 0
+  state.navHint = navTarget ? (payload.navHint || '') : ''
+  state.navEtaMinutes = navTarget ? Math.max(0, Number(payload.navEtaMinutes ?? payload.ne) || 0) : 0
+  state.navMilestone = navTarget ? ((payload.navMilestone ?? payload.nm) || inferMilestone(state.navDistanceMeters)) : ''
   state.lastNavMilestone = prevMilestone
   state.pendingDeltaSteps = 0
   state.pendingMeditationSec = 0

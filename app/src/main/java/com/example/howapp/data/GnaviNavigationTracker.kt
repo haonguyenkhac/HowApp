@@ -51,9 +51,15 @@ object GnaviNavigationTracker {
         val timestampMs: Long
     )
 
-    private const val MIN_DISTANCE_DELTA_M = 15
-    private const val MIN_DISTANCE_INTERVAL_MS = 4_000L
-    private const val MIN_DIRECTION_INTERVAL_MS = 5_000L
+    private const val FAR_DIST_DELTA_M = 25
+    private const val FAR_DIST_INTERVAL_MS = 12_000L
+    private const val FAR_DIR_INTERVAL_MS = 10_000L
+    private const val APPROACHING_DIST_DELTA_M = 15
+    private const val APPROACHING_DIST_INTERVAL_MS = 6_000L
+    private const val APPROACHING_DIR_INTERVAL_MS = 6_000L
+    private const val NEAR_DIST_DELTA_M = 8
+    private const val NEAR_DIST_INTERVAL_MS = 4_000L
+    private const val NEAR_DIR_INTERVAL_MS = 4_000L
 
     fun compute(
         targetId: String,
@@ -109,12 +115,17 @@ object GnaviNavigationTracker {
             val movingCloser = current.milestone.ordinal > previous.milestone.ordinal
             return true to movingCloser
         }
+        val (minDelta, minDistMs, minDirMs) = when (current.milestone) {
+            MilestoneTier.FAR -> Triple(FAR_DIST_DELTA_M, FAR_DIST_INTERVAL_MS, FAR_DIR_INTERVAL_MS)
+            MilestoneTier.APPROACHING -> Triple(APPROACHING_DIST_DELTA_M, APPROACHING_DIST_INTERVAL_MS, APPROACHING_DIR_INTERVAL_MS)
+            MilestoneTier.NEAR, MilestoneTier.ARRIVED -> Triple(NEAR_DIST_DELTA_M, NEAR_DIST_INTERVAL_MS, NEAR_DIR_INTERVAL_MS)
+        }
         val elapsed = nowMs - previous.timestampMs
         val distDelta = kotlin.math.abs(previous.distanceMeters - current.distanceMeters)
-        if (distDelta >= MIN_DISTANCE_DELTA_M && elapsed >= MIN_DISTANCE_INTERVAL_MS) {
+        if (distDelta >= minDelta && elapsed >= minDistMs) {
             return true to false
         }
-        if (previous.arrow != current.arrow && elapsed >= MIN_DIRECTION_INTERVAL_MS) {
+        if (previous.arrow != current.arrow && elapsed >= minDirMs) {
             return true to false
         }
         return false to false

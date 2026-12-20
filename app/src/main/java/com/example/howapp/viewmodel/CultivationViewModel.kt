@@ -59,6 +59,12 @@ class CultivationViewModel(
         standingLinhDiaNameProvider = provider
     }
 
+    private var appContext: android.content.Context? = null
+
+    fun attachAppContext(context: android.content.Context) {
+        appContext = context.applicationContext
+    }
+
     fun setNavCueProvider(provider: () -> com.example.howapp.data.GnaviNavigationTracker.NavUpdate?) {
         navCueProvider = provider
     }
@@ -754,7 +760,10 @@ class CultivationViewModel(
         bleManager.connectByAddress(mac, s.bleAuthKey)
     }
 
-    fun buildAndPushWatchSnapshot(context: android.content.Context): String {
+    private var lastWatchPayloadSignature: String? = null
+    private var lastWatchAutoPushMs: Long = 0L
+
+    fun buildAndPushWatchSnapshot(context: android.content.Context, force: Boolean = true): String {
         val s = _uiState.value
         val pathMult = if (s.currentPath == CultivationPath.DEMONIC) 3.0f else 1.0f
         val weatherMult = s.currentWeather?.type?.expMultiplier ?: 1.0f
@@ -789,32 +798,55 @@ class CultivationViewModel(
             navMilestone = nav?.milestone?.name ?: "",
             timestamp = now
         )
-        val json = snapshot.toJsonString()
+        val signature = snapshot.contentSignature()
+        val urgent = force || snapshot.breakthroughReady || nav?.milestone == com.example.howapp.data.GnaviNavigationTracker.MilestoneTier.ARRIVED
+        if (!com.example.howapp.data.WatchSyncProtocol.shouldTransmit(
+                previousSignature = lastWatchPayloadSignature,
+                newSignature = signature,
+                lastSentMs = lastWatchAutoPushMs,
+                nowMs = now,
+                urgent = urgent
+            )
+        ) {
+            return _uiState.value.watchLastExportJson
+        }
+        val wireJson = if (force) snapshot.toJsonString() else snapshot.toCompactJsonString()
+        lastWatchPayloadSignature = signature
+        lastWatchAutoPushMs = now
         val token = com.example.howapp.data.WatchSyncProtocol.getOrCreateBridgeToken(prefs)
         runCatching {
             val intent = android.content.Intent(com.example.howapp.data.WatchSyncProtocol.ACTION_WATCH_PUSH_STATE).apply {
-                putExtra(com.example.howapp.data.WatchSyncProtocol.EXTRA_PAYLOAD, json)
+                putExtra(com.example.howapp.data.WatchSyncProtocol.EXTRA_PAYLOAD, wireJson)
                 putExtra(com.example.howapp.data.WatchSyncProtocol.EXTRA_BRIDGE_TOKEN, token)
             }
             context.applicationContext.sendBroadcast(intent)
         }
         prefs.edit()
             .putLong(com.example.howapp.data.WatchSyncProtocol.PREF_LAST_SYNC_MS, now)
-            .putString(com.example.howapp.data.WatchSyncProtocol.PREF_LAST_EXPORT_JSON, json)
+            .putString(com.example.howapp.data.WatchSyncProtocol.PREF_LAST_EXPORT_JSON, wireJson)
             .apply()
         _uiState.value = s.copy(
             watchLastSyncMs = now,
-            watchLastExportJson = json,
-            watchSyncStatus = "Đã tạo & phát gói SYNC_STATE sang cầu nối Mi Band 9."
+            watchLastExportJson = wireJson,
+            watchSyncStatus = if (force) {
+                "Đã tạo & phát gói SYNC_STATE sang cầu nối Mi Band 9."
+            } else {
+                "Đã tự gửi gói gọn (${wireJson.toByteArray(Charsets.UTF_8).size} byte) sang Mi Band 9."
+            }
         )
-        return json
+        return wireJson
     }
 
     private fun observeIncomingWatchReports() {
         viewModelScope.launch {
             com.example.howapp.data.WatchSyncReceiver.incomingReports.collect { payload ->
-                applyWatchReportJson(payload)
+                val applied = applyWatchReportJson(payload)
                 prefs.edit().remove(com.example.howapp.data.WatchSyncProtocol.PREF_PENDING_REPORT_JSON).apply()
+                if (applied) {
+                    appContext?.let { ctx ->
+                        buildAndPushWatchSnapshot(ctx, force = false)
+                    }
+                }
             }
         }
     }
@@ -822,8 +854,11 @@ class CultivationViewModel(
     fun consumePendingWatchReport() {
         val pending = prefs.getString(com.example.howapp.data.WatchSyncProtocol.PREF_PENDING_REPORT_JSON, null)
         if (!pending.isNullOrBlank()) {
-            applyWatchReportJson(pending)
+            val applied = applyWatchReportJson(pending)
             prefs.edit().remove(com.example.howapp.data.WatchSyncProtocol.PREF_PENDING_REPORT_JSON).apply()
+            if (applied) {
+                appContext?.let { buildAndPushWatchSnapshot(it, force = false) }
+            }
         }
     }
 

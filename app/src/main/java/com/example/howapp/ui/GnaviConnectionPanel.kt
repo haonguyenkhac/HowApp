@@ -13,8 +13,10 @@ import android.provider.Settings
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -35,6 +37,8 @@ import androidx.compose.material.icons.filled.BatteryChargingFull
 import androidx.compose.material.icons.filled.Bluetooth
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Description
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Explore
 import androidx.compose.material.icons.filled.HelpOutline
 import androidx.compose.material.icons.filled.Info
@@ -48,6 +52,7 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
@@ -100,6 +105,7 @@ fun GnaviConnectionPanel(
     val lifecycleOwner = LocalLifecycleOwner.current
     var resumeTick by remember { mutableIntStateOf(0) }
     var showGnaviWizard by remember { mutableStateOf(false) }
+    var showBleAdvanced by remember { mutableStateOf(false) }
 
     val logPickerLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.StartActivityForResult()
@@ -222,21 +228,25 @@ fun GnaviConnectionPanel(
             )
 
             Spacer(Modifier.height(10.dp))
-            // --- Nhập nhật ký wearablelog từ Mi Fitness (kiểu Gnavi) ---
+            // --- Khóa BLE / Auth Key gộp chung (mặc định thu gọn để tránh rối) ---
             val hasAuthKey = uiState.bleAuthKey.length >= 16
             val maskedAuth = remember(uiState.bleAuthKey) {
                 val k = uiState.bleAuthKey
-                if (k.length >= 12) "${k.take(4)}••••••••${k.takeLast(4)}" else k
+                if (k.length >= 12) "${k.take(4)}••••${k.takeLast(4)}" else k
             }
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(12.dp))
                     .background(BgDark.copy(alpha = 0.8f))
-                    .padding(10.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .clickable { showBleAdvanced = !showBleAdvanced }
+                        .padding(horizontal = 10.dp, vertical = 8.dp)
+                        .testTag("gnavi_ble_advanced_toggle"),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
@@ -248,146 +258,205 @@ fun GnaviConnectionPanel(
                     )
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = if (hasAuthKey) "Đã có Auth Key" else "Lấy khóa wearablelog",
+                            text = if (hasAuthKey) "Khóa BLE & Auth Key ($maskedAuth)" else "Khóa BLE / Auth Key (Nâng cao)",
                             color = if (hasAuthKey) GreenLife else GoldTien,
                             fontSize = 11.sp,
-                            fontWeight = FontWeight.Bold
-                        )
-                        Text(
-                            text = when {
-                                uiState.isImportingGnaviLog -> "Đang đọc file .zip..."
-                                hasAuthKey && uiState.gnaviLogFileName.isNotBlank() ->
-                                    "${uiState.gnaviLogFileName} • $maskedAuth"
-                                hasAuthKey -> "Key $maskedAuth"
-                                else -> "Chạm logo Mi Fitness 6 lần → chọn file .zip."
-                            },
-                            color = ChaosColor.copy(alpha = 0.72f),
-                            fontSize = 10.sp,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                }
-
-                uiState.gnaviLogImportStatus?.let { status ->
-                    Text(
-                        text = status,
-                        color = if (status.startsWith("Đã nhập")) CyanEnergy else GoldTien,
-                        fontSize = 10.sp,
-                        lineHeight = 13.sp
-                    )
-                }
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    OutlinedButton(
-                        onClick = { showGnaviWizard = true },
-                        modifier = Modifier
-                            .weight(1f)
-                            .heightIn(min = 48.dp)
-                            .testTag("gnavi_open_wizard_button"),
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
-                        border = BorderStroke(1.dp, CyanEnergy.copy(alpha = 0.7f))
-                    ) {
-                        Icon(Icons.Default.HelpOutline, contentDescription = null, tint = CyanEnergy, modifier = Modifier.size(14.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text(
-                            text = stringResource(R.string.gnavi_wizard_open_btn),
-                            color = CyanEnergy,
-                            fontSize = 10.sp,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                    Button(
-                        onClick = openLogPicker,
-                        enabled = !uiState.isImportingGnaviLog,
-                        modifier = Modifier
-                            .weight(1f)
-                            .heightIn(min = 48.dp)
-                            .testTag("gnavi_pick_log_button"),
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = GoldTien)
-                    ) {
-                        Icon(Icons.Default.Description, contentDescription = null, tint = BgDark, modifier = Modifier.size(14.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text(
-                            text = stringResource(R.string.gnavi_wizard_pick_log),
-                            color = BgDark,
-                            fontSize = 10.sp,
                             fontWeight = FontWeight.Bold,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
+                        Text(
+                            text = "Nhập tự động từ file log hoặc dán tay • Quét BLE.",
+                            color = ChaosColor.copy(alpha = 0.65f),
+                            fontSize = 10.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
                     }
+                    Icon(
+                        imageVector = if (showBleAdvanced) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                        contentDescription = if (showBleAdvanced) "Thu gọn" else "Mở rộng",
+                        tint = ChaosColor.copy(alpha = 0.7f),
+                        modifier = Modifier.size(20.dp)
+                    )
                 }
 
-                if (hasAuthKey && bandSelected) {
-                    OutlinedButton(
-                        onClick = { viewModel.connectGnaviBleDirect() },
+                AnimatedVisibility(visible = showBleAdvanced) {
+                    Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .heightIn(min = 48.dp)
-                            .testTag("gnavi_direct_ble_button"),
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-                        border = BorderStroke(1.dp, GreenLife.copy(alpha = 0.65f))
+                            .padding(start = 10.dp, end = 10.dp, bottom = 10.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Text(
-                            text = stringResource(R.string.gnavi_wizard_connect_ble),
-                            color = GreenLife,
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 1
-                        )
-                    }
-                    val statusColor = when {
-                        uiState.connectionState.startsWith("Đã kết nối") ||
-                            uiState.connectionState.startsWith("Đang kết nối trên máy") ||
-                            uiState.connectionState.startsWith("Đã liên kết") ||
-                            uiState.connectionState.startsWith("Đã ghép đôi") -> GreenLife
-                        uiState.connectionState.startsWith("Lỗi") ||
-                            uiState.connectionState.startsWith("Thiếu") -> RedBlood
-                        else -> GoldTien
-                    }
-                    Text(
-                        text = "Trạng thái: ${uiState.connectionState}",
-                        color = statusColor,
-                        fontSize = 10.sp,
-                        lineHeight = 14.sp
-                    )
-                    val showMiFitnessForceStop = miFitnessInstalled && (
-                        uiState.connectionState.contains("Mi Fitness đang giữ") ||
-                            uiState.connectionState.contains("Hết thời gian chờ BLE") ||
-                            uiState.connectionState.contains("mã 133")
-                        )
-                    if (showMiFitnessForceStop) {
-                        OutlinedButton(
-                            onClick = {
-                                runCatching {
-                                    context.startActivity(
-                                        Intent(
-                                            Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
-                                            Uri.parse("package:$MI_FITNESS_PACKAGE")
-                                        )
-                                    )
-                                }
-                            },
+                        uiState.gnaviLogImportStatus?.let { status ->
+                            Text(
+                                text = status,
+                                color = if (status.startsWith("Đã nhập")) CyanEnergy else GoldTien,
+                                fontSize = 10.sp,
+                                lineHeight = 13.sp
+                            )
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            OutlinedButton(
+                                onClick = { showGnaviWizard = true },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 48.dp)
+                                    .testTag("gnavi_open_wizard_button"),
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                                border = BorderStroke(1.dp, CyanEnergy.copy(alpha = 0.7f))
+                            ) {
+                                Icon(Icons.Default.HelpOutline, contentDescription = null, tint = CyanEnergy, modifier = Modifier.size(14.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text(
+                                    text = stringResource(R.string.gnavi_wizard_open_btn),
+                                    color = CyanEnergy,
+                                    fontSize = 10.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            Button(
+                                onClick = openLogPicker,
+                                enabled = !uiState.isImportingGnaviLog,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 48.dp)
+                                    .testTag("gnavi_pick_log_button"),
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                                colors = ButtonDefaults.buttonColors(containerColor = GoldTien)
+                            ) {
+                                Icon(Icons.Default.Description, contentDescription = null, tint = BgDark, modifier = Modifier.size(14.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text(
+                                    text = if (uiState.isImportingGnaviLog) "Đang đọc..." else stringResource(R.string.gnavi_wizard_pick_log),
+                                    color = BgDark,
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+
+                        OutlinedTextField(
+                            value = uiState.bleAuthKey,
+                            onValueChange = { viewModel.updateBleAuthKey(it.trim()) },
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .heightIn(min = 48.dp)
-                                .testTag("gnavi_force_stop_mifit_button"),
-                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
-                            border = BorderStroke(1.dp, GoldTien.copy(alpha = 0.65f))
+                                .testTag("gnavi_manual_auth_input"),
+                            label = { Text(stringResource(R.string.miband_ble_auth_label), fontSize = 10.sp) },
+                            singleLine = true
+                        )
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Text(
-                                text = "Mở Cài đặt Mi Fitness (Buộc dừng sẽ ngắt TB sang vòng)",
-                                color = GoldTien,
-                                fontSize = 10.sp,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
+                            OutlinedButton(
+                                onClick = { viewModel.startBleScan() },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 48.dp)
+                                    .testTag("gnavi_ble_scan_button"),
+                                border = BorderStroke(1.dp, GoldTien.copy(alpha = 0.55f))
+                            ) {
+                                Text(
+                                    text = if (uiState.isScanning) "Đang quét..." else "Quét BLE",
+                                    color = GoldTien,
+                                    fontSize = 10.sp,
+                                    maxLines = 1
+                                )
+                            }
+                            OutlinedButton(
+                                onClick = { viewModel.connectGnaviBleDirect() },
+                                enabled = hasAuthKey && bandSelected,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 48.dp)
+                                    .testTag("gnavi_direct_ble_button"),
+                                border = BorderStroke(1.dp, if (hasAuthKey && bandSelected) GreenLife.copy(alpha = 0.65f) else ChaosColor.copy(alpha = 0.25f))
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.gnavi_wizard_connect_ble),
+                                    color = if (hasAuthKey && bandSelected) GreenLife else ChaosColor.copy(alpha = 0.45f),
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1
+                                )
+                            }
+                        }
+
+                        if (uiState.discoveredDevices.isNotEmpty()) {
+                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                uiState.discoveredDevices.take(5).forEach { device ->
+                                    val label = remember(device) {
+                                        runCatching { "${device.name ?: "Thiết bị BLE"} (${device.address})" }
+                                            .getOrDefault(device.address)
+                                    }
+                                    OutlinedButton(
+                                        onClick = { viewModel.connectToBleDevice(device) },
+                                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                                        border = BorderStroke(1.dp, GoldTien.copy(alpha = 0.35f))
+                                    ) {
+                                        Text(label, color = ChaosColor, fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    }
+                                }
+                            }
+                        }
+
+                        val statusColor = when {
+                            uiState.connectionState.startsWith("Đã kết nối") ||
+                                uiState.connectionState.startsWith("Đang kết nối trên máy") ||
+                                uiState.connectionState.startsWith("Đã liên kết") ||
+                                uiState.connectionState.startsWith("Đã ghép đôi") -> GreenLife
+                            uiState.connectionState.startsWith("Lỗi") ||
+                                uiState.connectionState.startsWith("Thiếu") -> RedBlood
+                            else -> GoldTien
+                        }
+                        Text(
+                            text = "BLE: ${uiState.connectionState}",
+                            color = statusColor,
+                            fontSize = 10.sp,
+                            lineHeight = 14.sp
+                        )
+
+                        val showMiFitnessForceStop = miFitnessInstalled && (
+                            uiState.connectionState.contains("Mi Fitness đang giữ") ||
+                                uiState.connectionState.contains("Hết thời gian chờ BLE") ||
+                                uiState.connectionState.contains("mã 133")
                             )
+                        if (showMiFitnessForceStop) {
+                            OutlinedButton(
+                                onClick = {
+                                    runCatching {
+                                        context.startActivity(
+                                            Intent(
+                                                Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                                                Uri.parse("package:$MI_FITNESS_PACKAGE")
+                                            )
+                                        )
+                                    }
+                                },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 48.dp)
+                                    .testTag("gnavi_force_stop_mifit_button"),
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                                border = BorderStroke(1.dp, GoldTien.copy(alpha = 0.65f))
+                            ) {
+                                Text(
+                                    text = "Mở Cài đặt Mi Fitness (Buộc dừng sẽ ngắt TB sang vòng)",
+                                    color = GoldTien,
+                                    fontSize = 10.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
                         }
                     }
                 }
