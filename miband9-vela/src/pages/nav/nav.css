@@ -1,0 +1,108 @@
+.nav-root {
+  width: 192px;
+  height: 490px;
+  background-color: #000000;
+  flex-direction: column;
+  align-items: center;
+  justify-content: space-between;
+  padding: 30px 10px 30px 10px;
+}
+
+.badge {
+  padding: 4px 12px;
+  border-radius: 14px;
+  border-width: 1px;
+  background-color: #0B1220;
+}
+
+.badge-text {
+  font-size: 12px;
+  font-weight: bold;
+  letter-spacing: 1px;
+}
+
+.beacon {
+  width: 136px;
+  height: 136px;
+  border-radius: 68px;
+  border-width: 4px;
+  background-color: #07111C;
+  align-items: center;
+  justify-content: center;
+}
+
+.arrow {
+  font-size: 72px;
+  font-weight: bold;
+}
+
+.info {
+  flex-direction: column;
+  align-items: center;
+  width: 168px;
+}
+
+.distance {
+  font-size: 38px;
+  font-weight: bold;
+  color: #FFFFFF;
+}
+
+.target {
+  font-size: 15px;
+  font-weight: bold;
+  color: #CBD5E1;
+  text-align: center;
+  margin-top: 6px;
+}
+
+.eta {
+  font-size: 14px;
+  color: #94A3B8;
+  margin-top: 4px;
+}
+
+.status {
+  font-size: 12px;
+  color: #FACC15;
+  text-align: center;
+}
+
+.nav-actions {
+  width: 164px;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.btn-chip {
+  width: 108px;
+  height: 42px;
+  border-radius: 21px;
+  border-width: 2px;
+  background-color: #0B1220;
+  align-items: center;
+  justify-content: center;
+}
+
+.btn-text {
+  font-size: 13px;
+  font-weight: bold;
+}
+
+.btn-back {
+  width: 48px;
+  height: 42px;
+  border-radius: 21px;
+  border-width: 1px;
+  border-color: #475569;
+  background-color: #0F172A;
+  align-items: center;
+  justify-content: center;
+}
+
+.back-text {
+  font-size: 18px;
+  color: #E2E8F0;
+  font-weight: bold;
+}

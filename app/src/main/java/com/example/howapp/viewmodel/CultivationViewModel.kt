@@ -785,6 +785,8 @@ class CultivationViewModel(
             navArrow = nav?.arrow ?: "",
             navDistanceMeters = nav?.distanceMeters ?: 0,
             navHint = nav?.directionLabel ?: "",
+            navEtaMinutes = nav?.etaMinutes ?: 0,
+            navMilestone = nav?.milestone?.name ?: "",
             timestamp = now
         )
         val json = snapshot.toJsonString()

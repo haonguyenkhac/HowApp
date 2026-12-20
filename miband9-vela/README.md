@@ -4,11 +4,11 @@ Thư mục này chứa mã nguồn mini-app mặt đồng hồ động chuẩn *
 
 > **Lưu ý kiến trúc:** Định dạng mặt đồng hồ `.bin` tĩnh (EasyFace / Mi Create) không thể chạy JavaScript tính công thức RPG hay đồng bộ 2 chiều với app Android. Vì vậy dự án này được viết dạng **Vela Quick App (`.rpk`)** đóng vai trò màn hình mặt đồng hồ động có thể mở trực tiếp trên vòng.
 
-## Tính năng trên vòng
-- **Hiển thị thời gian & âm/dương thời thần** (`DƯƠNG` 05:00–17:59, `ÂM` 18:00–04:59) kèm màu sắc theo Đạo Lộ (`ORTHODOX`, `DEMONIC`, `CHAOS`).
-- **Tự tính toán cục bộ trên vòng:** Đọc bước chân / nhịp tim (nếu firmware cấp quyền qua `@system.sensor`), tự cộng `deltaSteps * 0.1 * expMultiplier` vào EXP và hiển thị thanh tiến độ + 20 Đại Cảnh Giới khớp `RealmSystem.kt`.
-- **Tĩnh Tọa:** Bật/tắt đo độ đứng yên cổ tay qua gia tốc kế để tích phút tĩnh tọa (`+4.0 EXP/phút`, thưởng `WIS/WIL/INT` khi đồng bộ về app).
-- **Đồng bộ 2 chiều (`pages/sync`):** Gửi gói JSON `WATCH_REPORT` và nhận `SYNC_STATE` theo đúng chuẩn `WatchSyncProtocol.kt` khi nhấn **ĐỒNG BỘ NGAY**.
+## Tính năng trên vòng (v1.1.0)
+- **Mặt đồng hồ tối giản (`pages/index`):** Giờ lớn trên nền AMOLED đen, vòng Cảnh Giới + `% EXP`, bước chân, nhịp tim, nút tắt `TỌA` / `ĐB` và thanh dẫn đường nhanh khi có đích ghim.
+- **Màn hình dẫn đường riêng (`pages/nav`):** Mũi tên lớn chuẩn BMP (`↑ ↗ → ↘ ↓ ↙ ← ↖`), khoảng cách, thời gian dự kiến, đổi màu theo mốc (`100m → 40m → 15m`) và rung nhẹ khi tới gần đích.
+- **Tự tính & tiết kiệm pin:** Chạy nhịp 10s khi rảnh (1s khi tĩnh tọa), ghi storage có tiết lưu; đọc bước chân/nhịp tim cục bộ và cộng EXP khớp công thức app Android.
+- **Đồng bộ 2 chiều (`pages/sync`):** Gửi `WATCH_REPORT` / nhận `SYNC_STATE` kèm giới hạn chờ 8s tránh treo nút.
 
 ## Cách build ra file `.rpk`
 1. Cài **Xiaomi AIoT-IDE** trên máy tính (Windows/macOS/Linux).

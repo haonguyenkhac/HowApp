@@ -586,7 +586,7 @@ private fun MiBand9WatchFacePreview(
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(horizontal = 10.dp, vertical = 18.dp),
+                .padding(horizontal = 10.dp, vertical = 20.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.SpaceBetween
         ) {
@@ -594,21 +594,15 @@ private fun MiBand9WatchFacePreview(
                 Text(
                     text = if (isYang) "DƯƠNG • $dateText" else "ÂM • $dateText",
                     color = accent.copy(alpha = 0.9f),
-                    fontSize = 8.sp,
+                    fontSize = 7.sp,
                     fontWeight = FontWeight.Bold
                 )
+                Spacer(Modifier.height(2.dp))
                 Text(
-                    text = hourText,
+                    text = "$hourText:$minuteText",
                     color = ChaosColor,
-                    fontSize = 28.sp,
+                    fontSize = 24.sp,
                     fontWeight = FontWeight.ExtraBold,
-                    lineHeight = 28.sp
-                )
-                Text(
-                    text = minuteText,
-                    color = accent,
-                    fontSize = 26.sp,
-                    fontWeight = FontWeight.Bold,
                     lineHeight = 26.sp
                 )
             }
@@ -630,58 +624,57 @@ private fun MiBand9WatchFacePreview(
                     textAlign = TextAlign.Center
                 )
                 Text(
-                    text = minorRealm,
-                    color = ChaosColor.copy(alpha = 0.65f),
-                    fontSize = 7.sp,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Text(
-                    text = "${(progress * 100).toInt()}% EXP",
+                    text = "${(progress * 100).toInt()}%",
                     color = accent,
-                    fontSize = 8.sp,
-                    fontWeight = FontWeight.SemiBold
+                    fontSize = 9.sp,
+                    fontWeight = FontWeight.Bold
                 )
             }
 
             Column(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(3.dp)
+                verticalArrangement = Arrangement.spacedBy(5.dp)
             ) {
-                Text(
-                    text = "👣 ${uiState.steps}",
-                    color = ChaosColor,
-                    fontSize = 9.sp,
-                    fontWeight = FontWeight.Medium
-                )
-                Text(
-                    text = "❤ ${if (uiState.heartRate > 0) uiState.heartRate else "--"}  O₂ ${if (uiState.spo2 > 0) "${uiState.spo2}%" else "--"}",
-                    color = ChaosColor.copy(alpha = 0.8f),
-                    fontSize = 8.sp
-                )
-                Spacer(Modifier.height(2.dp))
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth(0.86f)
-                        .clip(CircleShape)
-                        .background(accent.copy(alpha = 0.22f))
-                        .border(1.dp, accent.copy(alpha = 0.65f), CircleShape)
-                        .padding(vertical = 3.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text("TĨNH TỌA", color = accent, fontSize = 7.sp, fontWeight = FontWeight.Bold)
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text(
+                        text = "${uiState.steps} bước",
+                        color = ChaosColor,
+                        fontSize = 9.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Text(
+                        text = "HR ${if (uiState.heartRate > 0) uiState.heartRate else "--"} • O₂ ${if (uiState.spo2 > 0) "${uiState.spo2}%" else "--"}",
+                        color = ChaosColor.copy(alpha = 0.75f),
+                        fontSize = 7.sp
+                    )
                 }
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth(0.86f)
-                        .clip(CircleShape)
-                        .background(SurfaceDark)
-                        .border(1.dp, secondary.copy(alpha = 0.5f), CircleShape)
-                        .padding(vertical = 3.dp),
-                    contentAlignment = Alignment.Center
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
-                    Text("ĐỒNG BỘ", color = secondary, fontSize = 7.sp, fontWeight = FontWeight.Bold)
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(CircleShape)
+                            .background(accent.copy(alpha = 0.16f))
+                            .border(1.dp, accent.copy(alpha = 0.7f), CircleShape)
+                            .padding(vertical = 4.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text("TỌA", color = accent, fontSize = 7.sp, fontWeight = FontWeight.Bold)
+                    }
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(CircleShape)
+                            .background(SurfaceDark)
+                            .border(1.dp, secondary.copy(alpha = 0.65f), CircleShape)
+                            .padding(vertical = 4.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text("ĐB", color = secondary, fontSize = 7.sp, fontWeight = FontWeight.Bold)
+                    }
                 }
             }
         }

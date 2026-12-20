@@ -1,0 +1,175 @@
+<template>
+  <div class="nav-root">
+    <div class="badge" style="border-color: {{accent}}">
+      <text class="badge-text" style="color: {{accent}}">{{milestoneLabel}}</text>
+    </div>
+
+    <div class="beacon" style="border-color: {{accent}}">
+      <text class="arrow" style="color: {{accent}}">{{arrowText}}</text>
+    </div>
+
+    <div class="info">
+      <text class="distance">{{distanceText}}</text>
+      <text class="target">{{targetText}}</text>
+      <text class="eta" if="{{etaText}}">{{etaText}}</text>
+    </div>
+
+    <text class="status" if="{{statusText}}">{{statusText}}</text>
+
+    <div class="nav-actions">
+      <div class="btn-chip" style="border-color: {{accent}}" onclick="refreshNav">
+        <text class="btn-text" style="color: {{accent}}">{{syncing ? '...' : 'CẬP NHẬT'}}</text>
+      </div>
+      <div class="btn-back" onclick="goBack">
+        <text class="back-text">←</text>
+      </div>
+    </div>
+  </div>
+</template>
+
+<script>
+import router from '@system.router'
+import interconnect from '@system.interconnect'
+import vibrator from '@system.vibrator'
+import {
+  defaultState,
+  loadState,
+  saveState,
+  milestoneStyle,
+  sanitizeArrow,
+  buildWatchReport,
+  applySyncSnapshot
+} from '../../common/cultivation'
+
+const SYNC_TIMEOUT_MS = 8000
+
+export default {
+  private: {
+    conn: null,
+    syncTimer: null,
+    state: defaultState(),
+    accent: '#22D3EE',
+    milestoneLabel: 'ĐANG DẪN',
+    arrowText: '↑',
+    distanceText: '--',
+    targetText: 'Chưa ghim đích',
+    etaText: '',
+    statusText: '',
+    syncing: false
+  },
+
+  onInit() {
+    this.initInterconnect()
+  },
+
+  onShow() {
+    loadState((loaded) => {
+      this.state = loaded
+      this.renderNav()
+    })
+  },
+
+  onHide() {
+    this.clearTimeoutTimer()
+  },
+
+  onDestroy() {
+    this.clearTimeoutTimer()
+  },
+
+  initInterconnect() {
+    try {
+      this.conn = interconnect.instance()
+      this.conn.onmessage = (event) => {
+        try {
+          const raw = event && event.data
+          const parsed = typeof raw === 'string' ? JSON.parse(raw) : raw
+          if (parsed && parsed.type === 'SYNC_STATE') {
+            const res = applySyncSnapshot(this.state, parsed)
+            this.state = res.state
+            saveState(this.state)
+            this.syncing = false
+            this.clearTimeoutTimer()
+            this.statusText = ''
+            this.renderNav()
+            if (res.navMilestoneAdvanced) {
+              try {
+                vibrator.vibrate({ mode: this.state.navMilestone === 'ARRIVED' ? 'long' : 'short' })
+              } catch (e) {}
+            }
+          }
+        } catch (err) {
+          this.finishWithError('Lỗi gói tin')
+        }
+      }
+      this.conn.onerror = () => this.finishWithError('Mất kết nối')
+    } catch (e) {
+      this.conn = null
+    }
+  },
+
+  refreshNav() {
+    if (this.syncing) return
+    if (!this.conn) {
+      this.statusText = 'Chưa có cầu nối'
+      return
+    }
+    this.syncing = true
+    this.statusText = ''
+    this.clearTimeoutTimer()
+    this.syncTimer = setTimeout(() => {
+      this.finishWithError('Hết giờ chờ')
+    }, SYNC_TIMEOUT_MS)
+
+    try {
+      this.conn.send({
+        data: JSON.stringify(buildWatchReport(this.state)),
+        fail: () => this.finishWithError('Gửi lỗi')
+      })
+    } catch (e) {
+      this.finishWithError('Gửi lỗi')
+    }
+  },
+
+  finishWithError(msg) {
+    this.clearTimeoutTimer()
+    this.syncing = false
+    this.statusText = msg
+  },
+
+  clearTimeoutTimer() {
+    if (this.syncTimer) {
+      clearTimeout(this.syncTimer)
+      this.syncTimer = null
+    }
+  },
+
+  goBack() {
+    router.back()
+  },
+
+  renderNav() {
+    const s = this.state
+    if (!s.navTarget) {
+      this.accent = '#94A3B8'
+      this.milestoneLabel = 'TRỐNG'
+      this.arrowText = '•'
+      this.distanceText = '--'
+      this.targetText = 'Ghim đích trên bản đồ'
+      this.etaText = ''
+      return
+    }
+    const st = milestoneStyle(s.navMilestone)
+    this.accent = st.color
+    this.milestoneLabel = st.label
+    this.arrowText = sanitizeArrow(s.navArrow)
+    this.distanceText = s.navDistanceMeters >= 1000
+      ? `${(s.navDistanceMeters / 1000).toFixed(1)} km`
+      : `${s.navDistanceMeters} m`
+    this.targetText = s.navTarget
+    this.etaText = s.navEtaMinutes > 0 ? `~${s.navEtaMinutes}p` : ''
+  }
+}
+</script>
+
+<style src="./nav.css"></style>

@@ -760,8 +760,8 @@ fun StressDetailScreen(uiState: CultivationUiState, onBack: () -> Unit, onPeriod
                 border = BorderStroke(1.dp, Color.White.copy(alpha = 0.05f))
             ) {
                 Column(Modifier.padding(16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text("Mức độ Tâm Ma (Stress)", color = Color.Gray, fontSize = 12.sp)
-                    Text("${uiState.stressLevel}", color = PurpleQi, fontSize = 48.sp, fontWeight = FontWeight.Black)
+                    Text("Căng thẳng (ước tính từ HR nghỉ)", color = Color.Gray, fontSize = 12.sp)
+                    Text(if (uiState.stressLevel > 0) "${uiState.stressLevel}" else "--", color = PurpleQi, fontSize = 48.sp, fontWeight = FontWeight.Black)
                     
                     Spacer(Modifier.height(16.dp))
                     

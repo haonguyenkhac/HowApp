@@ -173,9 +173,9 @@ class HealthManager(val healthConnectClient: HealthConnectClient?) {
             // 9. Speed
             val maxSpeed = aggregateResponse?.get(SpeedRecord.SPEED_MAX)?.inMetersPerSecond ?: 0.0
 
-            // 10. Stress (Dùng Resting HR Aggregate để tính toán ổn định hơn)
+            // 10. Chỉ số căng thẳng ước tính xác định từ nhịp tim nghỉ thật (không dùng số ngẫu nhiên)
             val restHRAvg = aggregateResponse?.get(RestingHeartRateRecord.BPM_AVG) ?: 0L
-            val stress = if (restHRAvg > 80) (60..90).random() else if (restHRAvg > 0) (10..40).random() else 0
+            val stress = estimateStrainFromRestingHr(restHRAvg)
 
             return@withContext HealthDataResult(
                 steps = steps,
@@ -279,7 +279,7 @@ class HealthManager(val healthConnectClient: HealthConnectClient?) {
             response.map { bucket ->
                 val hour = ZonedDateTime.ofInstant(bucket.startTime, zone).hour
                 val restHR = bucket.result[RestingHeartRateRecord.BPM_AVG] ?: 0L
-                val stress = if (restHR > 80) (60..90).random() else if (restHR > 0) (10..40).random() else 0
+                val stress = estimateStrainFromRestingHr(restHR)
                 HourlyStressData(hour, stress)
             }
         } catch (e: Exception) {
@@ -380,7 +380,7 @@ class HealthManager(val healthConnectClient: HealthConnectClient?) {
                 val label = if (period == Period.ofMonths(1)) "${bucket.startTime.monthValue}/${bucket.startTime.year}" 
                             else "${bucket.startTime.dayOfMonth}/${bucket.startTime.monthValue}"
                 val restHR = bucket.result[RestingHeartRateRecord.BPM_AVG] ?: 0L
-                val stress = if (restHR > 80) 75f else if (restHR > 0) 25f else 0f
+                val stress = estimateStrainFromRestingHr(restHR).toFloat()
                 StatBucket(label, stress)
             }
         } catch (e: Exception) {
@@ -435,42 +435,36 @@ class HealthManager(val healthConnectClient: HealthConnectClient?) {
         }
     }
 
-    /** Trích xuất một mảng số từ khối "hourly" của JSON trả về bởi Open-Meteo. */
-    private fun extractHourlyArray(json: String, key: String): List<Double> {
-        val marker = "\"$key\":["
-        val start = json.indexOf(marker)
-        if (start == -1) return emptyList()
-        val contentStart = start + marker.length
-        val end = json.indexOf("]", contentStart)
-        if (end == -1) return emptyList()
-        return json.substring(contentStart, end).split(",").mapNotNull { it.trim().toDoubleOrNull() }
-    }
-
     private fun parseWeatherJson(json: String) {
         try {
-            // Phân tích JSON thủ công đơn giản (Vì không có thư viện parse JSON mạnh)
-            val temps = extractHourlyArray(json, "temperature_2m")
-            val precips = extractHourlyArray(json, "precipitation_probability")
-            val codes = extractHourlyArray(json, "weathercode")
-            val winds = extractHourlyArray(json, "windspeed_10m")
+            val hourly = org.json.JSONObject(json).optJSONObject("hourly") ?: return
+            val temps = hourly.optJSONArray("temperature_2m") ?: return
+            val codes = hourly.optJSONArray("weathercode") ?: return
+            val precips = hourly.optJSONArray("precipitation_probability")
+            val winds = hourly.optJSONArray("windspeed_10m")
 
-            if (temps.isEmpty() || codes.isEmpty()) return
+            val hours = 24.coerceAtMost(temps.length()).coerceAtMost(codes.length())
+            if (hours <= 0) return
 
             val hourlyMap = mutableMapOf<Int, WeatherInfo>()
-            val hours = 24.coerceAtMost(temps.size).coerceAtMost(codes.size)
             for (i in 0 until hours) {
-                val temp = temps[i]
-                val wind = winds.getOrElse(i) { 0.0 }
-                val code = codes[i].toInt()
+                if (temps.isNull(i) || codes.isNull(i)) continue
+                val temp = temps.optDouble(i, Double.NaN)
+                if (!temp.isFinite()) continue
+                val wind = if (winds != null && !winds.isNull(i)) winds.optDouble(i, 0.0) else 0.0
+                val precip = if (precips != null && !precips.isNull(i)) precips.optInt(i, 0) else 0
+                val code = codes.optInt(i, 0)
                 hourlyMap[i] = WeatherInfo(
                     type = WeatherType.fromWmoCode(code, wind),
                     temp = temp,
                     windSpeedKmh = wind,
-                    precipitationChance = precips.getOrElse(i) { 0.0 }.toInt()
+                    precipitationChance = precip
                 )
             }
-            cachedHourlyWeather = hourlyMap
-            Log.d("HealthManager", "Đã cập nhật Thiên Địa Linh Khí từ API thực! ($hours giờ)")
+            if (hourlyMap.isNotEmpty()) {
+                cachedHourlyWeather = hourlyMap
+                Log.d("HealthManager", "Đã cập nhật thời tiết thực (${hourlyMap.size} giờ)")
+            }
         } catch (e: Exception) {
             Log.e("HealthManager", "JSON Parse Error: ${e.message}")
         }
@@ -516,13 +510,19 @@ class HealthManager(val healthConnectClient: HealthConnectClient?) {
                 AggregateRequest(metrics = aggregateMetrics, timeRangeFilter = timeRange)
             )
 
+            val realSpo2 = if (granted.contains(HealthPermission.getReadPermission(OxygenSaturationRecord::class))) {
+                healthConnectClient.readRecords(
+                    ReadRecordsRequest(OxygenSaturationRecord::class, timeRangeFilter = timeRange)
+                ).records.lastOrNull()?.percentage?.value?.toInt() ?: 0
+            } else 0
+
             HealthDataResult(
                 steps = response[StepsRecord.COUNT_TOTAL]?.toInt() ?: 0,
                 calories = response[TotalCaloriesBurnedRecord.ENERGY_TOTAL]?.inKilocalories?.toFloat() ?: 0f,
                 distance = response[DistanceRecord.DISTANCE_TOTAL]?.inMeters ?: 0.0,
                 heartRate = response[HeartRateRecord.BPM_AVG]?.toInt() ?: 0,
                 sleepDurationMinutes = response[SleepSessionRecord.SLEEP_DURATION_TOTAL]?.toMinutes()?.toInt() ?: 0,
-                spo2 = 98, // Giả lập do không có aggregate trực tiếp
+                spo2 = realSpo2,
                 elevation = 0.0,
                 exerciseSessions = 0,
                 maxSpeed = 0.0,
@@ -533,6 +533,18 @@ class HealthManager(val healthConnectClient: HealthConnectClient?) {
         } catch (e: Exception) {
             Log.e("HealthManager", "Error fetching historical data: ${e.message}")
             null
+        }
+    }
+
+    companion object {
+        /**
+         * Ước tính chỉ số căng thẳng (10..95) từ nhịp tim nghỉ thật (BPM) một cách xác định,
+         * thay cho giá trị ngẫu nhiên. Trả về 0 nếu không có dữ liệu nhịp tim nghỉ.
+         */
+        internal fun estimateStrainFromRestingHr(restHrBpm: Long): Int {
+            if (restHrBpm <= 0L) return 0
+            val normalized = ((restHrBpm - 50L).toFloat() / 50f).coerceIn(0f, 1f)
+            return (10f + normalized * 85f).toInt()
         }
     }
 }

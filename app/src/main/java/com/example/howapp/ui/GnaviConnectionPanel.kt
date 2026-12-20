@@ -37,10 +37,12 @@ import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Explore
 import androidx.compose.material.icons.filled.HelpOutline
+import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.OpenInNew
+import androidx.compose.material.icons.filled.Timer
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
@@ -143,8 +145,10 @@ fun GnaviConnectionPanel(
     ) { granted ->
         resumeTick++
         if (granted) {
-            BandNotificationManager.sendGnaviTestNavigation(context, uiState.gnaviBandName)
-            Toast.makeText(context, "Đã gửi chỉ đường thử lên Mi Band 9.", Toast.LENGTH_SHORT).show()
+            handleGnaviTestSendResult(
+                context,
+                BandNotificationManager.sendGnaviTestNavigationDetailed(context, uiState.gnaviBandName)
+            )
         }
     }
 
@@ -244,22 +248,22 @@ fun GnaviConnectionPanel(
                     )
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = if (hasAuthKey) "Đã lấy Auth Key từ Mi Fitness" else "Lấy khóa từ nhật ký Mi Fitness (wearablelog)",
+                            text = if (hasAuthKey) "Đã có Auth Key" else "Lấy khóa wearablelog",
                             color = if (hasAuthKey) GreenLife else GoldTien,
                             fontSize = 11.sp,
                             fontWeight = FontWeight.Bold
                         )
                         Text(
                             text = when {
-                                uiState.isImportingGnaviLog -> "Đang giải nén và tìm Auth Key / MAC..."
+                                uiState.isImportingGnaviLog -> "Đang đọc file .zip..."
                                 hasAuthKey && uiState.gnaviLogFileName.isNotBlank() ->
-                                    "${uiState.gnaviLogFileName} • Key $maskedAuth"
-                                hasAuthKey -> "Key $maskedAuth • ${uiState.connectionState}"
-                                else -> "Chạm logo Mi Fitness 6 lần → lưu wearablelog → chọn file .zip mới nhất."
+                                    "${uiState.gnaviLogFileName} • $maskedAuth"
+                                hasAuthKey -> "Key $maskedAuth"
+                                else -> "Chạm logo Mi Fitness 6 lần → chọn file .zip."
                             },
                             color = ChaosColor.copy(alpha = 0.72f),
                             fontSize = 10.sp,
-                            maxLines = 2,
+                            maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
                     }
@@ -378,7 +382,7 @@ fun GnaviConnectionPanel(
                             border = BorderStroke(1.dp, GoldTien.copy(alpha = 0.65f))
                         ) {
                             Text(
-                                text = "Mở Cài đặt Mi Fitness (Buộc dừng nếu muốn BLE trực tiếp)",
+                                text = "Mở Cài đặt Mi Fitness (Buộc dừng sẽ ngắt TB sang vòng)",
                                 color = GoldTien,
                                 fontSize = 10.sp,
                                 maxLines = 1,
@@ -432,12 +436,12 @@ fun GnaviConnectionPanel(
             Spacer(Modifier.height(10.dp))
             GnaviChecklistRow(
                 icon = Icons.Default.Bluetooth,
-                title = if (bandSelected) "1. Đã ghép: ${uiState.gnaviBandName}" else "1. Mi Band đã ghép đôi Bluetooth",
+                title = if (bandSelected) "1. ${uiState.gnaviBandName}" else "1. Ghép đôi Mi Band",
                 subtitle = when {
-                    !uiState.hasBluetoothConnectPerm -> "Cần cấp quyền Thiết bị lân cận để đọc Mi Band đã kết nối."
-                    !uiState.isBluetoothEnabled -> "Hãy bật Bluetooth trên điện thoại."
-                    bandSelected -> "MAC ${uiState.gnaviBandAddress} • Tự đồng bộ qua Mi Fitness."
-                    else -> "Bấm Quét vòng đã ghép đôi hoặc mở Mi Fitness để liên kết."
+                    !uiState.hasBluetoothConnectPerm -> "Cần quyền Thiết bị lân cận."
+                    !uiState.isBluetoothEnabled -> "Hãy bật Bluetooth."
+                    bandSelected -> uiState.gnaviBandAddress
+                    else -> "Quét vòng đã ghép đôi."
                 },
                 ready = bandSelected && uiState.isBluetoothEnabled,
                 actionLabel = if (!uiState.hasBluetoothConnectPerm) "Cấp quyền" else stringResource(R.string.gnavi_btn_find_bonded),
@@ -487,10 +491,10 @@ fun GnaviConnectionPanel(
             Spacer(Modifier.height(8.dp))
             GnaviChecklistRow(
                 icon = Icons.Default.NotificationsActive,
-                title = "2. Quyền Thông báo sang vòng",
-                subtitle = "Vào Mi Fitness → Thiết bị → Thông báo ứng dụng → bật HowAPP.",
+                title = "2. Thông báo",
+                subtitle = "Mi Fitness → Thông báo ứng dụng → HowAPP.",
                 ready = notifGranted,
-                actionLabel = if (notifGranted) "Cài đặt TB" else "Cấp quyền",
+                actionLabel = if (notifGranted) "Cài đặt" else "Cấp quyền",
                 testTag = "gnavi_step_notifications",
                 onAction = {
                     if (!notifGranted && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -504,10 +508,10 @@ fun GnaviConnectionPanel(
             Spacer(Modifier.height(8.dp))
             GnaviChecklistRow(
                 icon = Icons.Default.BatteryChargingFull,
-                title = "3. Chạy nền (Tắt tối ưu pin)",
-                subtitle = "Giữ GPS và dẫn đường sang Mi Band không bị ngắt khi tắt màn hình.",
+                title = "3. Pin nền",
+                subtitle = "Tắt tối ưu pin để GPS không ngắt.",
                 ready = batteryUnrestricted,
-                actionLabel = if (batteryUnrestricted) "Đã bật" else "Tắt giới hạn",
+                actionLabel = if (batteryUnrestricted) "Xong" else "Mở",
                 testTag = "gnavi_step_battery",
                 onAction = { openBatteryOptimizationPrompt(context) }
             )
@@ -515,10 +519,10 @@ fun GnaviConnectionPanel(
             Spacer(Modifier.height(8.dp))
             GnaviChecklistRow(
                 icon = Icons.Default.LocationOn,
-                title = "4. Định vị GPS chính xác",
-                subtitle = "Dùng để tính mũi tên chỉ hướng và mốc rung 100m → 40m → 15m.",
+                title = "4. GPS chính xác",
+                subtitle = "Tính mũi tên & mốc 100m → 40m → 15m.",
                 ready = fineLocationGranted,
-                actionLabel = if (fineLocationGranted) "Sẵn sàng" else "Cấp GPS",
+                actionLabel = if (fineLocationGranted) "Xong" else "Cấp GPS",
                 testTag = "gnavi_step_location",
                 onAction = {
                     if (!fineLocationGranted) {
@@ -530,33 +534,116 @@ fun GnaviConnectionPanel(
             )
 
             Spacer(Modifier.height(10.dp))
-            Row(
+            Surface(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                color = GoldTien.copy(alpha = 0.08f),
+                shape = RoundedCornerShape(12.dp),
+                border = BorderStroke(1.dp, GoldTien.copy(alpha = 0.35f))
             ) {
-                Button(
-                    onClick = {
-                        if (!notifGranted && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                            runCatching { notifLauncher.launch(Manifest.permission.POST_NOTIFICATIONS) }
-                        } else {
-                            BandNotificationManager.sendGnaviTestNavigation(context, uiState.gnaviBandName)
-                            Toast.makeText(context, "Đã đẩy chỉ đường mẫu lên Mi Band 9.", Toast.LENGTH_SHORT).show()
-                        }
-                    },
-                    modifier = Modifier
-                        .weight(1f)
-                        .heightIn(min = 48.dp)
-                        .testTag("gnavi_test_nav_button"),
-                    colors = ButtonDefaults.buttonColors(containerColor = CyanEnergy)
+                Row(
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 9.dp),
+                    verticalAlignment = Alignment.Top,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Text(
-                        text = stringResource(R.string.gnavi_btn_test_nav),
-                        color = BgDark,
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Bold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+                    Icon(
+                        imageVector = Icons.Default.Info,
+                        contentDescription = null,
+                        tint = GoldTien,
+                        modifier = Modifier.size(16.dp).padding(top = 1.dp)
                     )
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(
+                            text = stringResource(R.string.gnavi_delivery_note_title),
+                            color = GoldTien,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = stringResource(R.string.gnavi_delivery_note_body),
+                            color = ChaosColor.copy(alpha = 0.8f),
+                            fontSize = 10.sp,
+                            lineHeight = 14.sp
+                        )
+                    }
+                }
+            }
+
+            Spacer(Modifier.height(10.dp))
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Button(
+                        onClick = {
+                            if (!notifGranted && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                                runCatching { notifLauncher.launch(Manifest.permission.POST_NOTIFICATIONS) }
+                            } else {
+                                handleGnaviTestSendResult(
+                                    context,
+                                    BandNotificationManager.sendGnaviTestNavigationDetailed(context, uiState.gnaviBandName)
+                                )
+                            }
+                        },
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp)
+                            .testTag("gnavi_test_nav_button"),
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = CyanEnergy)
+                    ) {
+                        Text(
+                            text = stringResource(R.string.gnavi_btn_test_nav),
+                            color = BgDark,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            if (!notifGranted && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                                runCatching { notifLauncher.launch(Manifest.permission.POST_NOTIFICATIONS) }
+                            } else {
+                                val diag = BandNotificationManager.diagnoseChannel(
+                                    context,
+                                    BandNotificationManager.CHANNEL_GNAVI_NAVIGATION
+                                )
+                                if (diag !is BandNotificationManager.SendResult.Sent) {
+                                    handleGnaviTestSendResult(context, diag)
+                                } else {
+                                    Toast.makeText(
+                                        context,
+                                        "Sẽ gửi sau 4 giây — hãy khóa màn hình điện thoại ngay.",
+                                        Toast.LENGTH_LONG
+                                    ).show()
+                                    BandNotificationManager.sendGnaviTestNavigationDelayed(
+                                        context = context,
+                                        bandName = uiState.gnaviBandName,
+                                        delayMs = 4_000L
+                                    )
+                                }
+                            }
+                        },
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp)
+                            .testTag("gnavi_test_nav_delayed_button"),
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
+                        border = BorderStroke(1.dp, CyanEnergy.copy(alpha = 0.7f))
+                    ) {
+                        Icon(Icons.Default.Timer, contentDescription = null, tint = CyanEnergy, modifier = Modifier.size(14.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text(
+                            text = stringResource(R.string.gnavi_btn_test_nav_delayed),
+                            color = CyanEnergy,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                 }
                 OutlinedButton(
                     onClick = {
@@ -570,17 +657,18 @@ fun GnaviConnectionPanel(
                         }
                     },
                     modifier = Modifier
+                        .fillMaxWidth()
                         .heightIn(min = 48.dp)
                         .testTag("gnavi_open_companion_button"),
                     border = BorderStroke(1.dp, GoldTien.copy(alpha = 0.55f))
                 ) {
                     Icon(Icons.Default.OpenInNew, contentDescription = null, tint = GoldTien, modifier = Modifier.size(14.dp))
-                    Spacer(Modifier.width(4.dp))
+                    Spacer(Modifier.width(6.dp))
                     Text(
                         text = if (miFitnessInstalled) stringResource(R.string.gnavi_btn_open_mi_fitness)
                         else stringResource(R.string.gnavi_btn_open_bluetooth),
                         color = GoldTien,
-                        fontSize = 10.sp
+                        fontSize = 11.sp
                     )
                 }
             }
@@ -711,6 +799,48 @@ private fun openBatteryOptimizationPrompt(context: Context) {
     if (!requested) {
         runCatching { context.startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)) }
     }
+}
+
+private fun handleGnaviTestSendResult(context: Context, result: BandNotificationManager.SendResult) {
+    when (result) {
+        BandNotificationManager.SendResult.Sent -> {
+            Toast.makeText(
+                context,
+                "Đã gửi thông báo thử (dạng tin nhắn). Hãy kiểm tra Mi Fitness đã bật HowAPP.",
+                Toast.LENGTH_LONG
+            ).show()
+        }
+        BandNotificationManager.SendResult.MissingPermission -> {
+            Toast.makeText(context, "Chưa cấp quyền Thông báo.", Toast.LENGTH_SHORT).show()
+        }
+        BandNotificationManager.SendResult.BlockedBySystem -> {
+            Toast.makeText(context, "Hệ thống đang chặn thông báo của HowAPP.", Toast.LENGTH_LONG).show()
+            openAppNotificationSettings(context)
+        }
+        BandNotificationManager.SendResult.ChannelMuted -> {
+            Toast.makeText(context, "Kênh Dẫn đường Truy Tung đang bị tắt.", Toast.LENGTH_LONG).show()
+            openGnaviChannelSettings(context)
+        }
+        BandNotificationManager.SendResult.DisabledInApp -> {
+            Toast.makeText(context, "Thông báo Mi Band đang tắt trong cài đặt.", Toast.LENGTH_SHORT).show()
+        }
+    }
+}
+
+private fun openGnaviChannelSettings(context: Context) {
+    runCatching {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            BandNotificationManager.ensureChannels(context)
+            context.startActivity(
+                Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS).apply {
+                    putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+                    putExtra(Settings.EXTRA_CHANNEL_ID, BandNotificationManager.CHANNEL_GNAVI_NAVIGATION)
+                }
+            )
+        } else {
+            openAppNotificationSettings(context)
+        }
+    }.onFailure { openAppNotificationSettings(context) }
 }
 
 private fun openAppDetailsSettings(context: Context) {

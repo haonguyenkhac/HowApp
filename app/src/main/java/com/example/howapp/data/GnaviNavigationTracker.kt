@@ -120,25 +120,25 @@ object GnaviNavigationTracker {
         return false to false
     }
 
-    private fun relativeDirectionFor(relativeDeg: Float): Pair<String, String> = when {
-        relativeDeg in -22.5f..22.5f -> "⬆" to "Đi thẳng về phía trước"
+    internal fun relativeDirectionFor(relativeDeg: Float): Pair<String, String> = when {
+        relativeDeg in -22.5f..22.5f -> "↑" to "Đi thẳng về phía trước"
         relativeDeg in 22.5f..67.5f -> "↗" to "Chếch sang phải"
-        relativeDeg in 67.5f..112.5f -> "➡" to "Rẽ phải"
+        relativeDeg in 67.5f..112.5f -> "→" to "Rẽ phải"
         relativeDeg in 112.5f..157.5f -> "↘" to "Quay chéo về bên phải"
         relativeDeg in -67.5f..-22.5f -> "↖" to "Chếch sang trái"
-        relativeDeg in -112.5f..-67.5f -> "⬅" to "Rẽ trái"
+        relativeDeg in -112.5f..-67.5f -> "←" to "Rẽ trái"
         relativeDeg in -157.5f..-112.5f -> "↙" to "Quay chéo về bên trái"
-        else -> "⬇" to "Quay ngược lại"
+        else -> "↓" to "Quay ngược lại"
     }
 
-    private fun cardinalDirectionFor(bearingDeg: Float): Pair<String, String> = when {
-        bearingDeg < 22.5f || bearingDeg >= 337.5f -> "⬆" to "Hướng Bắc"
+    internal fun cardinalDirectionFor(bearingDeg: Float): Pair<String, String> = when {
+        bearingDeg < 22.5f || bearingDeg >= 337.5f -> "↑" to "Hướng Bắc"
         bearingDeg < 67.5f -> "↗" to "Hướng Đông Bắc"
-        bearingDeg < 112.5f -> "➡" to "Hướng Đông"
+        bearingDeg < 112.5f -> "→" to "Hướng Đông"
         bearingDeg < 157.5f -> "↘" to "Hướng Đông Nam"
-        bearingDeg < 202.5f -> "⬇" to "Hướng Nam"
+        bearingDeg < 202.5f -> "↓" to "Hướng Nam"
         bearingDeg < 247.5f -> "↙" to "Hướng Tây Nam"
-        bearingDeg < 292.5f -> "⬅" to "Hướng Tây"
+        bearingDeg < 292.5f -> "←" to "Hướng Tây"
         else -> "↖" to "Hướng Tây Bắc"
     }
 }

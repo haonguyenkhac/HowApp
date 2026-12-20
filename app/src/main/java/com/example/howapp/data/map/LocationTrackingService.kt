@@ -51,12 +51,13 @@ class LocationTrackingService : Service() {
         private const val CHANNEL_ID = "location_tracking_channel"
         private const val NOTIFICATION_ID = 1001
 
-        // Cập nhật mỗi giây, và chấp nhận bản fix sớm nhất là 500ms — đủ mượt để nội suy
-        // vị trí trên bản đồ giống Google Maps mà vẫn không bắt GPS chạy hết công suất.
-        private const val PRECISE_INTERVAL_MS = 1_000L
-        private const val PRECISE_MIN_INTERVAL_MS = 500L
-        private const val ECO_INTERVAL_MS = 45_000L
-        private const val ECO_MIN_INTERVAL_MS = 30_000L
+        // Tối ưu pin: chỉ cập nhật GPS khi di chuyển đủ khoảng cách hoặc hết chu kỳ.
+        private const val PRECISE_INTERVAL_MS = 2_000L
+        private const val PRECISE_MIN_INTERVAL_MS = 1_000L
+        private const val PRECISE_MIN_DISTANCE_M = 2f
+        private const val ECO_INTERVAL_MS = 60_000L
+        private const val ECO_MIN_INTERVAL_MS = 45_000L
+        private const val ECO_MIN_DISTANCE_M = 15f
 
         private val _currentLocation = MutableStateFlow<Location?>(null)
         val currentLocation: StateFlow<Location?> = _currentLocation.asStateFlow()
@@ -168,13 +169,14 @@ class LocationTrackingService : Service() {
             TrackingMode.PRECISE ->
                 LocationRequest.Builder(Priority.PRIORITY_HIGH_ACCURACY, PRECISE_INTERVAL_MS)
                     .setMinUpdateIntervalMillis(PRECISE_MIN_INTERVAL_MS)
-                    .setMinUpdateDistanceMeters(0f)
+                    .setMinUpdateDistanceMeters(PRECISE_MIN_DISTANCE_M)
                     .setWaitForAccurateLocation(false)
                     .build()
 
             TrackingMode.ECO ->
                 LocationRequest.Builder(Priority.PRIORITY_BALANCED_POWER_ACCURACY, ECO_INTERVAL_MS)
                     .setMinUpdateIntervalMillis(ECO_MIN_INTERVAL_MS)
+                    .setMinUpdateDistanceMeters(ECO_MIN_DISTANCE_M)
                     .build()
         }
 

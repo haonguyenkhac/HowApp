@@ -906,13 +906,20 @@ fun SleepMiniCard(sleepMinutes: Int, onClick: () -> Unit, modifier: Modifier) {
             Text("Dưỡng Thần (Ngủ)", fontSize = 10.sp, color = Color.Gray)
             val (hours, mins) = remember(sleepMinutes) { (sleepMinutes / 60) to (sleepMinutes % 60) }
             Text(if (sleepMinutes > 0) "${hours}h ${mins}m" else "--h --m", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = Color.White)
-            Spacer(Modifier.height(8.dp))
-            Row(Modifier.height(40.dp).fillMaxWidth(), verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-                repeat(15) {
-                    val height = if (sleepMinutes > 0) remember { (20..40).random() }.dp else 0.dp
-                    Box(Modifier.weight(1f).height(height).background(Color(0xFF818CF8).copy(alpha = 0.6f)))
-                }
-            }
+            Spacer(Modifier.height(10.dp))
+            val ratio = (sleepMinutes / 480f).coerceIn(0f, 1f)
+            LinearProgressIndicator(
+                progress = { ratio },
+                modifier = Modifier.fillMaxWidth().height(8.dp).clip(RoundedCornerShape(4.dp)),
+                color = Color(0xFF818CF8),
+                trackColor = Color(0xFF818CF8).copy(alpha = 0.16f)
+            )
+            Spacer(Modifier.height(4.dp))
+            Text(
+                text = if (sleepMinutes > 0) "${(ratio * 100).toInt()}% mục tiêu 8h" else "Chưa có dữ liệu",
+                fontSize = 9.sp,
+                color = Color.Gray
+            )
         }
     }
 }
@@ -934,14 +941,14 @@ fun HeartRateCard(hr: Int, onClick: () -> Unit, modifier: Modifier) {
 fun StressMiniCard(stress: Int, onClick: () -> Unit, modifier: Modifier) {
     Card(modifier.clickable { onClick() }, colors = CardDefaults.cardColors(containerColor = SurfaceDark)) {
         Column(Modifier.padding(12.dp)) {
-            Text("Tâm Ma (Stress)", fontSize = 10.sp, color = Color.Gray)
+            Text("Căng thẳng (HR nghỉ)", fontSize = 10.sp, color = Color.Gray)
             Text(if (stress > 0) "$stress" else "--", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = Color(0xFFA855F7))
             val desc = remember(stress) {
                 when {
-                    stress == 0 -> "Bình lặng"
+                    stress == 0 -> "Chưa có dữ liệu"
                     stress < 30 -> "An yên"
                     stress < 60 -> "Xao động"
-                    else -> "Nguy kịch"
+                    else -> "Căng cao"
                 }
             }
             Text(desc, fontSize = 9.sp, color = Color.Gray)

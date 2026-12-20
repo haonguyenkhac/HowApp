@@ -64,6 +64,8 @@ object WatchSyncProtocol {
         val navArrow: String = "",
         val navDistanceMeters: Int = 0,
         val navHint: String = "",
+        val navEtaMinutes: Int = 0,
+        val navMilestone: String = "",
         val timestamp: Long = System.currentTimeMillis()
     ) {
         fun toJsonString(): String {
@@ -93,6 +95,8 @@ object WatchSyncProtocol {
                     put("navArrow", navArrow.take(4))
                     put("navDistanceMeters", navDistanceMeters.coerceAtLeast(0))
                     put("navHint", navHint.take(48))
+                    put("navEtaMinutes", navEtaMinutes.coerceAtLeast(0))
+                    if (navMilestone.isNotBlank()) put("navMilestone", navMilestone.take(16))
                 }
                 put("ts", timestamp)
             }.toString()
