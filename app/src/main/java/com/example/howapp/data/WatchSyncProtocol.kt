@@ -196,6 +196,9 @@ object WatchSyncProtocol {
         return try {
             val obj = JSONObject(trimmed)
             val type = obj.optString("type", TYPE_WATCH_REPORT)
+            if (type == TYPE_SYNC_STATE || obj.optString("t") == "S") {
+                return ParseResult.Error("Đây là gói SYNC_STATE (gửi từ app sang vòng). Nút 'Nhận từ vòng' chỉ nhận gói WATCH_REPORT từ Mi Band 9.")
+            }
             if (type != TYPE_WATCH_REPORT) {
                 return ParseResult.Error("Sai loại gói tin (cần $TYPE_WATCH_REPORT, nhận $type).")
             }

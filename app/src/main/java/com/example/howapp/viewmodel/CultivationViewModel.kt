@@ -308,7 +308,18 @@ class CultivationViewModel(
             val msg = if (ok) {
                 "Đã xếp hàng $lastChunks/$totalChunks mảnh Protobuf (${bytes.size / 1024} KB). Xem nhật ký BLE để đối chiếu phản hồi vòng."
             } else {
-                "Chưa gửi được: cần kết nối BLE có kênh ghi TX (mở Khóa BLE / Auth Key → Kết nối BLE)."
+                val state = _uiState.value
+                val targetMac = state.selectedBleDeviceAddress.ifBlank { state.gnaviBandAddress }
+                val hints = buildList {
+                    if (targetMac.isBlank()) add("chưa chọn địa chỉ MAC vòng tay")
+                    if (state.bleAuthKey.isBlank()) add("chưa nhập Auth Key")
+                }
+                val reason = if (hints.isNotEmpty()) {
+                    hints.joinToString(", ")
+                } else {
+                    "trạng thái BLE: ${state.connectionState}"
+                }
+                "Chưa gửi được ($reason). Mở mục 'Khóa BLE / Auth Key (Nâng cao)' phía trên và bấm 'Kết nối BLE' trước khi thử nạp .rpk."
             }
             _uiState.update { it.copy(rpkBleTransferStatus = msg) }
         }

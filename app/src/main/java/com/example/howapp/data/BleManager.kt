@@ -240,7 +240,8 @@ class BleManager(
         lastAuthKey = authKey.trim()
         parsedAuthKeyBytes = BleAuthHandshake.parseAuthKey(lastAuthKey)
         negotiatedMtu = BleAuthHandshake.DEFAULT_MTU
-        connectToDeviceInternal(device, transport = BluetoothDevice.TRANSPORT_AUTO)
+        appendLog("CONN", "Bắt đầu kết nối BLE (TRANSPORT_LE) keyValid=${parsedAuthKeyBytes != null}")
+        connectToDeviceInternal(device, transport = BluetoothDevice.TRANSPORT_LE)
     }
 
     /**
@@ -310,11 +311,14 @@ class BleManager(
         onProgress: (sentChunks: Int, totalChunks: Int) -> Unit
     ): Boolean {
         if (rpkBytes.isEmpty() || activeTxChar == null || bluetoothGatt == null || !hasConnectPermission()) {
-            appendLog("EXP-RPK", "Bỏ qua: chưa có kết nối BLE TX hoặc file rỗng.")
+            appendLog(
+                "EXP-RPK",
+                "Bỏ qua: file=${rpkBytes.size}B gatt=${bluetoothGatt != null} tx=${activeTxChar?.uuid?.toString()?.substring(4, 8) ?: "null"} perm=${hasConnectPermission()} proto=${activeProtoTag.ifBlank { "none" }} mtu=$negotiatedMtu"
+            )
             return false
         }
         val sha256 = MessageDigest.getInstance("SHA-256").digest(rpkBytes)
-        val chunkSize = (negotiatedMtu - 32).coerceIn(64, 180)
+        val chunkSize = (negotiatedMtu - 32).coerceIn(20, 180)
         val totalChunks = (rpkBytes.size + chunkSize - 1) / chunkSize
         val useEncrypted = sessionCipher != null
 
@@ -408,7 +412,7 @@ class BleManager(
         val next = opQueue.pollFirst() ?: return
         opInFlight = true
         val watchdog = Runnable {
-            Log.w(TAG, "GATT op timed out: ${next.label}")
+            appendLog("OP", "TIMEOUT ${next.label}")
             opInFlight = false
             drainNextOp()
         }
@@ -477,12 +481,13 @@ class BleManager(
 
         val delayMs = BleAuthHandshake.computeReconnectDelayMs(nextAttempt) ?: return
         reconnectAttempt = nextAttempt
-        val nextTransport = if (status == 133 || status == 8 || status == 19 || status == 257) {
-            if (lastTransport == BluetoothDevice.TRANSPORT_AUTO) BluetoothDevice.TRANSPORT_LE else BluetoothDevice.TRANSPORT_AUTO
+        val nextTransport = if (status == 133 || status == 22 || status == 8 || status == 19 || status == 257) {
+            if (lastTransport == BluetoothDevice.TRANSPORT_LE) BluetoothDevice.TRANSPORT_AUTO else BluetoothDevice.TRANSPORT_LE
         } else {
             lastTransport
         }
         val reason = if (ownedBySystem) "Mi Fitness bận" else "mã $status"
+        appendLog("RETRY", "lần $nextAttempt sau ${delayMs / 1000}s status=$status nextTransport=$nextTransport")
         _linkState.value = BleAuthHandshake.LinkState.Reconnecting(nextAttempt, delayMs, reason)
         onConnectionStateChanged?.invoke("Tự kết nối lại lần $nextAttempt sau ${delayMs / 1000}s ($reason)...")
 
@@ -528,13 +533,17 @@ class BleManager(
                 if (newState == BluetoothProfile.STATE_CONNECTED) {
                     reconnectAttempt = 0
                     cancelReconnect()
-                    appendLog("GATT", "CONNECTED status=$status transport=$transport")
+                    val bonded = runCatching { gatt.device.bondState }.getOrDefault(-1)
+                    appendLog("GATT", "CONNECTED status=$status transport=$transport bond=$bonded")
                     _linkState.value = BleAuthHandshake.LinkState.DiscoveringServices
                     setConnectionPriority(gatt, BluetoothGatt.CONNECTION_PRIORITY_BALANCED)
                     onConnectionStateChanged?.invoke("Đã kết nối GATT — đang kiểm tra dịch vụ Mi Band...")
-                    if (hasConnectPermission()) {
-                        runCatching { gatt.discoverServices() }
-                    }
+                    mainHandler.postDelayed({
+                        if (bluetoothGatt === gatt && hasConnectPermission()) {
+                            val ok = runCatching { gatt.discoverServices() }.getOrDefault(false)
+                            appendLog("SVC", "discoverServices() started=$ok")
+                        }
+                    }, DISCOVER_DELAY_MS)
                 } else if (newState == BluetoothProfile.STATE_DISCONNECTED) {
                     appendLog("GATT", "DISCONNECTED status=$status explicit=$explicitDisconnect")
                     clearOpQueue()
@@ -565,6 +574,7 @@ class BleManager(
 
             override fun onServicesDiscovered(gatt: BluetoothGatt, status: Int) {
                 cancelConnectTimeout()
+                appendLog("SVC", "onServicesDiscovered status=$status count=${gatt.services?.size ?: 0}")
                 if (status == BluetoothGatt.GATT_SUCCESS) {
                     handleDiscoveredServices(gatt)
                 } else {
@@ -579,6 +589,8 @@ class BleManager(
                 descriptor: BluetoothGattDescriptor,
                 status: Int
             ) {
+                val charShort = descriptor.characteristic?.uuid?.toString()?.substring(4, 8) ?: "????"
+                appendLog("CCCD", "char=$charShort status=$status")
                 finishCurrentOp()
             }
 
@@ -612,6 +624,10 @@ class BleManager(
                 characteristic: BluetoothGattCharacteristic,
                 status: Int
             ) {
+                val charShort = characteristic.uuid.toString().substring(4, 8)
+                if (status != BluetoothGatt.GATT_SUCCESS) {
+                    appendLog("WR-ERR", "char=$charShort status=$status")
+                }
                 if (status == BluetoothGatt.GATT_SUCCESS) {
                     if (characteristic.uuid == activeLegacyAuthChar?.uuid || characteristic.uuid == activeTxChar?.uuid) {
                         onAuthSent?.invoke("Đã gửi gói xác thực BLE thành công")
@@ -821,6 +837,16 @@ class BleManager(
 
     private fun handleDiscoveredServices(gatt: BluetoothGatt) {
         val services = gatt.services.orEmpty()
+        services.take(12).forEach { svc ->
+            val svcShort = shortUuid(svc.uuid)
+            val charsSummary = svc.characteristics.orEmpty().joinToString(",") { ch ->
+                "${shortUuid(ch.uuid)}[${formatCharProps(ch.properties)}]"
+            }
+            appendLog("GATT-SVC", "$svcShort: ${charsSummary.ifBlank { "(trống)" }}")
+        }
+        if (services.size > 12) {
+            appendLog("GATT-SVC", "... +${services.size - 12} dịch vụ khác")
+        }
         if (services.isEmpty()) {
             val bonded = runCatching { gatt.device.bondState == BluetoothDevice.BOND_BONDED }.getOrDefault(false)
             val msg = if (bonded) {
@@ -839,6 +865,7 @@ class BleManager(
         val v1Rx = fe95?.getCharacteristic(UUID_MIWEAR_V1_RX)
         val v1Tx = fe95?.getCharacteristic(UUID_MIWEAR_V1_TX)
         val batteryChar = gatt.getService(UUID_BATTERY_SERVICE)?.getCharacteristic(UUID_BATTERY_LEVEL)
+        appendLog("MATCH", "fe95=${fe95 != null} v2=(${v2Rx != null}/${v2Tx != null}) v1=(${v1Rx != null}/${v1Tx != null}) key=${parsedAuthKeyBytes != null}")
 
         // Luôn xếp hàng đàm phán MTU 247 trước để tránh phân mảnh gói tin
         _linkState.value = BleAuthHandshake.LinkState.NegotiatingMtu
@@ -910,6 +937,7 @@ class BleManager(
 
         // 3. Thiết bị ghép đôi qua Mi Fitness chỉ mở dịch vụ chuẩn (Battery / GAP / GATT)
         val keyBadge = if (keyValid) "Auth Key ✓" else "Bluetooth ✓"
+        appendLog("MATCH", "Fallback System Link (không thấy kênh MiWear/Legacy TX)")
         connectedModeSummary = "Đã liên kết Mi Band qua Mi Fitness ($keyBadge)"
         _linkState.value = BleAuthHandshake.LinkState.Authenticated("System Link", keyValid, negotiatedMtu)
         onConnectionStateChanged?.invoke(connectedModeSummary)
@@ -919,6 +947,23 @@ class BleManager(
             setConnectionPriority(gatt, BluetoothGatt.CONNECTION_PRIORITY_LOW_POWER)
         }
     }
+
+    private fun shortUuid(uuid: UUID): String {
+        val s = uuid.toString().lowercase(Locale.US)
+        return if (s.endsWith("-0000-1000-8000-00805f9b34fb")) {
+            s.substring(4, 8).uppercase(Locale.US)
+        } else {
+            s.take(8).uppercase(Locale.US)
+        }
+    }
+
+    private fun formatCharProps(props: Int): String = buildList {
+        if ((props and BluetoothGattCharacteristic.PROPERTY_READ) != 0) add("R")
+        if ((props and BluetoothGattCharacteristic.PROPERTY_WRITE) != 0) add("W")
+        if ((props and BluetoothGattCharacteristic.PROPERTY_WRITE_NO_RESPONSE) != 0) add("WNR")
+        if ((props and BluetoothGattCharacteristic.PROPERTY_NOTIFY) != 0) add("N")
+        if ((props and BluetoothGattCharacteristic.PROPERTY_INDICATE) != 0) add("I")
+    }.joinToString("/")
 
     fun disconnect() {
         explicitDisconnect = true
@@ -942,9 +987,10 @@ class BleManager(
         private const val TAG = "BleManager"
         private const val SCAN_DURATION_MS = 10_000L
         private const val CONNECT_TIMEOUT_MS = 8_000L
+        private const val DISCOVER_DELAY_MS = 250L
         private const val OP_TIMEOUT_MS = 3_500L
         private const val MAX_RX_BUFFER_BYTES = 4_096
-        private const val MAX_LOG_LINES = 80
+        private const val MAX_LOG_LINES = 120
         private const val OPCODE_AUTH: Byte = 0x01
         private const val OPCODE_PROTO: Byte = 0x02
         private const val OPCODE_FILE: Byte = 0x03

@@ -409,10 +409,15 @@ fun MiBand9CompanionSection(
                 }
             }
             uiState.rpkBleTransferStatus?.let { rpkStatus ->
+                val rpkColor = when {
+                    rpkStatus.startsWith("Đã xếp hàng") -> GreenLife
+                    rpkStatus.startsWith("Không đọc") || rpkStatus.startsWith("Lỗi") -> RedBlood
+                    else -> GoldTien.copy(alpha = 0.9f)
+                }
                 Spacer(Modifier.height(4.dp))
                 Text(
                     text = rpkStatus,
-                    color = GoldTien.copy(alpha = 0.9f),
+                    color = rpkColor,
                     fontSize = 10.sp,
                     lineHeight = 13.sp
                 )
@@ -426,10 +431,20 @@ fun MiBand9CompanionSection(
             )
 
             uiState.watchSyncStatus?.let { status ->
+                val statusColor = when {
+                    status.startsWith("Đây là gói") ||
+                        status.startsWith("Sai loại") ||
+                        status.startsWith("Lỗi") ||
+                        status.startsWith("JSON") ||
+                        status.startsWith("Dữ liệu") ||
+                        status.startsWith("Gói tin") -> RedBlood
+                    status.startsWith("Chưa") || status.startsWith("Không") -> GoldTien
+                    else -> GreenLife
+                }
                 Spacer(Modifier.height(4.dp))
                 Text(
                     text = status,
-                    color = GreenLife,
+                    color = statusColor,
                     fontSize = 10.sp,
                     lineHeight = 14.sp
                 )
