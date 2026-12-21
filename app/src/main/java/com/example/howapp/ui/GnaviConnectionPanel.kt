@@ -16,6 +16,8 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -47,6 +49,7 @@ import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.OpenInNew
 import androidx.compose.material.icons.filled.Timer
+import androidx.compose.material.icons.filled.Vibration
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
@@ -73,6 +76,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -461,6 +465,66 @@ fun GnaviConnectionPanel(
                                 )
                             }
                         }
+
+                        // --- Nhật ký gói tin BLE trực tiếp (ẩn Auth Key) ---
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "Nhật ký gói BLE (${uiState.bleLogs.size})",
+                                color = CyanEnergy,
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                OutlinedButton(
+                                    onClick = {
+                                        val txt = viewModel.exportBleLogsText()
+                                        if (txt.isBlank()) {
+                                            Toast.makeText(context, "Chưa có log BLE để sao chép.", Toast.LENGTH_SHORT).show()
+                                        } else {
+                                            val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
+                                            cm?.setPrimaryClip(android.content.ClipData.newPlainText("HowAPP BLE Log", txt))
+                                            Toast.makeText(context, "Đã sao chép nhật ký BLE.", Toast.LENGTH_SHORT).show()
+                                        }
+                                    },
+                                    modifier = Modifier.heightIn(min = 48.dp).testTag("ble_copy_log_button"),
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                    border = BorderStroke(1.dp, CyanEnergy.copy(alpha = 0.55f))
+                                ) {
+                                    Text("Chép log", color = CyanEnergy, fontSize = 10.sp)
+                                }
+                                OutlinedButton(
+                                    onClick = { viewModel.clearBleLogs() },
+                                    modifier = Modifier.heightIn(min = 48.dp).testTag("ble_clear_log_button"),
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                    border = BorderStroke(1.dp, ChaosColor.copy(alpha = 0.35f))
+                                ) {
+                                    Text("Xóa", color = ChaosColor, fontSize = 10.sp)
+                                }
+                            }
+                        }
+                        if (uiState.bleLogs.isNotEmpty()) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(max = 130.dp)
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(Color(0xFF050811))
+                                    .padding(8.dp)
+                                    .verticalScroll(rememberScrollState())
+                            ) {
+                                Text(
+                                    text = uiState.bleLogs.joinToString("\n"),
+                                    color = GreenLife.copy(alpha = 0.9f),
+                                    fontSize = 9.sp,
+                                    lineHeight = 12.sp,
+                                    fontFamily = FontFamily.Monospace
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -716,6 +780,34 @@ fun GnaviConnectionPanel(
                             overflow = TextOverflow.Ellipsis
                         )
                     }
+                }
+                OutlinedButton(
+                    onClick = {
+                        if (!notifGranted && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                            runCatching { notifLauncher.launch(Manifest.permission.POST_NOTIFICATIONS) }
+                        } else {
+                            handleGnaviTestSendResult(
+                                context,
+                                BandNotificationManager.sendVibrationAlertCheck(context, uiState.gnaviBandName)
+                            )
+                        }
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .testTag("gnavi_test_vibrate_button"),
+                    border = BorderStroke(1.dp, GreenLife.copy(alpha = 0.65f))
+                ) {
+                    Icon(Icons.Default.Vibration, contentDescription = null, tint = GreenLife, modifier = Modifier.size(15.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        text = stringResource(R.string.gnavi_btn_test_vibrate),
+                        color = GreenLife,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
                 }
                 OutlinedButton(
                     onClick = {

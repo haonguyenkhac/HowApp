@@ -151,7 +151,7 @@ fun MiBand9CompanionSection(
             }.onSuccess {
                 Toast.makeText(
                     context,
-                    "Đã lưu howapp_miband9_v1.1.0.rpk! Mở bằng Notify for Xiaomi để cài vào vòng.",
+                    "Đã lưu howapp_miband9_v1.2.0.rpk! Mở bằng Notify for Xiaomi để cài vào vòng.",
                     Toast.LENGTH_LONG
                 ).show()
             }.onFailure { err ->
@@ -361,29 +361,60 @@ fun MiBand9CompanionSection(
             }
 
             Spacer(Modifier.height(8.dp))
-            OutlinedButton(
-                onClick = {
-                    runCatching {
-                        exportRpkLauncher.launch("howapp_miband9_v1.1.0.rpk")
-                    }.onFailure {
-                        Toast.makeText(context, "Không mở được trình lưu file.", Toast.LENGTH_SHORT).show()
-                    }
-                },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = 48.dp)
-                    .testTag("miband_export_rpk_button"),
-                border = BorderStroke(1.dp, CyanEnergy.copy(alpha = 0.7f))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Icon(Icons.Default.FileDownload, contentDescription = null, tint = CyanEnergy, modifier = Modifier.size(16.dp))
-                Spacer(Modifier.width(6.dp))
+                OutlinedButton(
+                    onClick = {
+                        runCatching {
+                            exportRpkLauncher.launch("howapp_miband9_v1.2.0.rpk")
+                        }.onFailure {
+                            Toast.makeText(context, "Không mở được trình lưu file.", Toast.LENGTH_SHORT).show()
+                        }
+                    },
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = 48.dp)
+                        .testTag("miband_export_rpk_button"),
+                    border = BorderStroke(1.dp, CyanEnergy.copy(alpha = 0.7f))
+                ) {
+                    Icon(Icons.Default.FileDownload, contentDescription = null, tint = CyanEnergy, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text(
+                        text = stringResource(R.string.miband_btn_export_rpk),
+                        color = CyanEnergy,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                OutlinedButton(
+                    onClick = { viewModel.sendExperimentalRpkViaBle(context) },
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = 48.dp)
+                        .testTag("miband_send_rpk_ble_button"),
+                    border = BorderStroke(1.dp, GoldTien.copy(alpha = 0.65f))
+                ) {
+                    Text(
+                        text = stringResource(R.string.miband_btn_rpk_ble_test),
+                        color = GoldTien,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+            uiState.rpkBleTransferStatus?.let { rpkStatus ->
+                Spacer(Modifier.height(4.dp))
                 Text(
-                    text = stringResource(R.string.miband_btn_export_rpk),
-                    color = CyanEnergy,
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
+                    text = rpkStatus,
+                    color = GoldTien.copy(alpha = 0.9f),
+                    fontSize = 10.sp,
+                    lineHeight = 13.sp
                 )
             }
 
@@ -517,7 +548,7 @@ fun MiBand9CompanionSection(
                         }
                     }
                     Text(
-                        text = "Bản .rpk v1.1.0 (24 KB, đã ký) được tích hợp sẵn trong app — bấm \"Lưu file .rpk\" để lấy ngay trên điện thoại (hoặc lấy ở miband9-vela/dist/ khi xuất dự án). Mã nguồn nằm tại miband9-vela/.",
+                        text = "Bản .rpk v1.2.0 (đã ký) được tích hợp sẵn trong app — bấm \"Lưu .rpk\" để lấy về điện thoại hoặc \"Thử nạp BLE\" để gửi thử mảnh Protobuf qua BLE.",
                         fontSize = 10.sp
                     )
                 }

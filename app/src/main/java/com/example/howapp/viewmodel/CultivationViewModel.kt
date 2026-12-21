@@ -145,7 +145,21 @@ class CultivationViewModel(
             gnaviBandName = prefs.getString(com.example.howapp.data.WatchSyncProtocol.PREF_GNAVI_BAND_NAME, "") ?: "",
             gnaviBandAddress = prefs.getString(com.example.howapp.data.WatchSyncProtocol.PREF_GNAVI_BAND_ADDR, "") ?: "",
             gnaviBridgeEnabled = prefs.getBoolean(com.example.howapp.data.WatchSyncProtocol.PREF_GNAVI_ENABLED, true),
-            gnaviLogFileName = prefs.getString("GNAVI_LOG_FILE_NAME", "") ?: ""
+            gnaviLogFileName = prefs.getString("GNAVI_LOG_FILE_NAME", "") ?: "",
+            dailyStreakDays = com.example.howapp.utils.DailyStreakHelper.evaluate(
+                previousStreak = prefs.getInt("STREAK_COUNT", 0),
+                lastQualifiedDate = prefs.getString("STREAK_LAST_DATE", "") ?: "",
+                todayDate = SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()).format(Date()),
+                stepsToday = prefs.getInt("REAL_STEPS", 0),
+                sleepMinutesToday = prefs.getInt("REAL_SLEEP", 0)
+            ).streakDays,
+            dailyGoalMetToday = com.example.howapp.utils.DailyStreakHelper.evaluate(
+                previousStreak = prefs.getInt("STREAK_COUNT", 0),
+                lastQualifiedDate = prefs.getString("STREAK_LAST_DATE", "") ?: "",
+                todayDate = SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()).format(Date()),
+                stepsToday = prefs.getInt("REAL_STEPS", 0),
+                sleepMinutesToday = prefs.getInt("REAL_SLEEP", 0)
+            ).goalMetToday
         )
         refreshBondedWearables()
         updateCultivationPath()
@@ -241,6 +255,62 @@ class CultivationViewModel(
         }
         bleManager.onAuthSent = { status ->
             _uiState.update { it.copy(connectionState = status) }
+        }
+        viewModelScope.launch {
+            bleManager.bleLogs.collect { logs ->
+                _uiState.update { it.copy(bleLogs = logs) }
+            }
+        }
+        viewModelScope.launch {
+            bleManager.linkState.collect { link ->
+                val enc = link is com.example.howapp.data.BleAuthHandshake.LinkState.Authenticated && link.encrypted
+                _uiState.update { it.copy(isBleEncrypted = enc) }
+            }
+        }
+    }
+
+    fun clearBleLogs() {
+        bleManager.clearBleLogs()
+    }
+
+    fun exportBleLogsText(): String = bleManager.exportBleLogsText()
+
+    private var lastBleNavKey: String? = null
+
+    fun pushNavigationOverBleIfReady(nav: com.example.howapp.data.GnaviNavigationTracker.NavUpdate?) {
+        if (nav == null) {
+            lastBleNavKey = null
+            return
+        }
+        if (!_uiState.value.gnaviBridgeEnabled || !bleManager.isEncryptedSessionReady()) return
+        val key = "${nav.targetId}|${nav.arrow}|${nav.distanceMeters / 5}|${nav.milestone.name}"
+        if (key == lastBleNavKey) return
+        if (bleManager.sendNavigationCueOverBle(nav)) {
+            lastBleNavKey = key
+        }
+    }
+
+    fun sendExperimentalRpkViaBle(context: android.content.Context) {
+        viewModelScope.launch {
+            val bytes = runCatching {
+                context.assets.open("howapp_miband9.rpk").use { it.readBytes() }
+            }.getOrNull()
+            if (bytes == null || bytes.isEmpty()) {
+                _uiState.update { it.copy(rpkBleTransferStatus = "Không đọc được file howapp_miband9.rpk trong app.") }
+                return@launch
+            }
+            var lastChunks = 0
+            var totalChunks = 0
+            val ok = bleManager.sendExperimentalRpkTransfer("howapp_miband9.rpk", bytes) { sent, total ->
+                lastChunks = sent
+                totalChunks = total
+            }
+            val msg = if (ok) {
+                "Đã xếp hàng $lastChunks/$totalChunks mảnh Protobuf (${bytes.size / 1024} KB). Xem nhật ký BLE để đối chiếu phản hồi vòng."
+            } else {
+                "Chưa gửi được: cần kết nối BLE có kênh ghi TX (mở Khóa BLE / Auth Key → Kết nối BLE)."
+            }
+            _uiState.update { it.copy(rpkBleTransferStatus = msg) }
         }
     }
 
@@ -547,6 +617,13 @@ class CultivationViewModel(
     }
 
     private fun updateInstantStats(summary: com.example.howapp.data.HealthDataResult, todayStr: String) {
+        val streak = com.example.howapp.utils.DailyStreakHelper.evaluate(
+            previousStreak = prefs.getInt("STREAK_COUNT", 0),
+            lastQualifiedDate = prefs.getString("STREAK_LAST_DATE", "") ?: "",
+            todayDate = todayStr,
+            stepsToday = summary.steps,
+            sleepMinutesToday = summary.sleepDurationMinutes
+        )
         _uiState.value = _uiState.value.copy(
             steps = summary.steps,
             heartRate = summary.heartRate,
@@ -557,9 +634,15 @@ class CultivationViewModel(
             heartRateMax = summary.heartRateMax,
             heartRateMin = summary.heartRateMin,
             heartRateHistory = summary.heartRateHistory,
-            sleepStages = summary.sleepStages
+            sleepStages = summary.sleepStages,
+            dailyStreakDays = streak.streakDays,
+            dailyGoalMetToday = streak.goalMetToday
         )
-        prefs.edit().putString("LAST_SYNC_DATE", todayStr).apply()
+        prefs.edit()
+            .putString("LAST_SYNC_DATE", todayStr)
+            .putInt("STREAK_COUNT", streak.streakDays)
+            .putString("STREAK_LAST_DATE", streak.lastQualifiedDate)
+            .apply()
         saveAllDataToPrefs()
     }
 
@@ -1344,7 +1427,12 @@ data class CultivationUiState(
     val isBluetoothEnabled: Boolean = false,
     val gnaviLogFileName: String = "",
     val gnaviLogImportStatus: String? = null,
-    val isImportingGnaviLog: Boolean = false
+    val isImportingGnaviLog: Boolean = false,
+    val bleLogs: List<String> = emptyList(),
+    val isBleEncrypted: Boolean = false,
+    val rpkBleTransferStatus: String? = null,
+    val dailyStreakDays: Int = 0,
+    val dailyGoalMetToday: Boolean = false
 )
 
 data class BondedWearableInfo(

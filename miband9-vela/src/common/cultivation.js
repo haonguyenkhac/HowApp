@@ -54,6 +54,14 @@ export function milestoneStyle(milestone) {
   return { color: '#94A3B8', label: 'ĐANG DẪN' }
 }
 
+export function qiBadge(qi) {
+  if (qi === 'FIRE') return { label: 'HỎA', color: '#F97316' }
+  if (qi === 'WATER') return { label: 'THỦY', color: '#38BDF8' }
+  if (qi === 'WOOD') return { label: 'MỘC', color: '#4ADE80' }
+  if (qi === 'METAL') return { label: 'KIM', color: '#E2E8F0' }
+  return { label: 'THỔ', color: '#FACC15' }
+}
+
 export function sanitizeArrow(raw) {
   if (!raw) return '↑'
   if (raw === '⬆') return '↑'

@@ -4,16 +4,16 @@ Thư mục này chứa mã nguồn mini-app mặt đồng hồ động chuẩn *
 
 > **Lưu ý kiến trúc:** Định dạng mặt đồng hồ `.bin` tĩnh (EasyFace / Mi Create) không thể chạy JavaScript tính công thức RPG hay đồng bộ 2 chiều với app Android. Vì vậy dự án này được viết dạng **Vela Quick App (`.rpk`)** đóng vai trò màn hình mặt đồng hồ động có thể mở trực tiếp trên vòng.
 
-## Tính năng trên vòng (v1.1.0)
-- **Mặt đồng hồ tối giản (`pages/index`):** Giờ lớn trên nền AMOLED đen, vòng Cảnh Giới + `% EXP`, bước chân, nhịp tim, nút tắt `TỌA` / `ĐB` và thanh dẫn đường nhanh khi có đích ghim.
+## Tính năng trên vòng (v1.2.0)
+- **Mặt đồng hồ tối giản (`pages/index`):** Giờ lớn trên nền AMOLED đen, vòng Cảnh Giới + nhãn Ngũ Hành (`KIM/MỘC/THỦY/HỎA/THỔ`) + `% EXP`, thanh mục tiêu 3.000 bước/ngày, nhịp tim, nút tắt `TỌA` / `ĐB` và thanh dẫn đường nhanh khi có đích ghim.
 - **Màn hình dẫn đường riêng (`pages/nav`):** Mũi tên lớn chuẩn BMP (`↑ ↗ → ↘ ↓ ↙ ← ↖`), khoảng cách, thời gian dự kiến, đổi màu theo mốc (`100m → 40m → 15m`) và rung nhẹ khi tới gần đích.
 - **Tự tính & tiết kiệm pin:** Chạy nhịp 10s khi rảnh (1s khi tĩnh tọa), ghi storage có tiết lưu; đọc bước chân/nhịp tim cục bộ và cộng EXP khớp công thức app Android.
-- **Đồng bộ 2 chiều (`pages/sync`):** Gửi `WATCH_REPORT` / nhận `SYNC_STATE` kèm giới hạn chờ 8s tránh treo nút.
+- **Đồng bộ 2 chiều (`pages/sync`):** Gửi `WATCH_REPORT` / nhận `SYNC_STATE` (cả bản đầy đủ và bản nén) kèm giới hạn chờ 8s tránh treo nút.
 
 ## File `.rpk` đã build sẵn
-- Bản `.rpk` release đã ký (v1.1.0, ~24 KB, icon 96×96, biên dịch bằng `aiot-toolkit 2.0.5`) đã được đóng gói sẵn tại:
-  - `miband9-vela/dist/com.aistudio.howapp.xianxia.release.1.1.0.rpk`
-  - `app/src/main/assets/howapp_miband9.rpk` (có nút **Lưu file .rpk (24 KB)** ngay trong **HowAPP → Cài đặt → Đồng bộ**).
+- Bản `.rpk` release đã ký (v1.2.0, ~24 KB, icon 96×96, biên dịch bằng `aiot-toolkit 2.0.5`) đã được đóng gói sẵn tại:
+  - `miband9-vela/dist/com.aistudio.howapp.xianxia.release.1.2.0.rpk`
+  - `app/src/main/assets/howapp_miband9.rpk` (có nút **Lưu .rpk** và **Thử nạp BLE** ngay trong **HowAPP → Cài đặt → Đồng bộ**).
 - Với **Mi Band 9 Quốc tế**, sideload file `.rpk` này qua **Notify for Xiaomi** hoặc công cụ nạp `.rpk` tương thích.
 - Nếu muốn tự build lại từ mã nguồn: chạy `aiot build` hoặc `aiot release` (qua `aiot-toolkit`) hoặc mở `miband9-vela/` trong **Xiaomi AIoT-IDE**.
 

@@ -1073,3 +1073,95 @@ fun BottomNavItem(icon: ImageVector, label: String, selected: Boolean = false, m
         )
     }
 }
+
+@Composable
+fun DailyStreakCard(
+    streakDays: Int,
+    steps: Int,
+    sleepMinutes: Int,
+    goalMetToday: Boolean,
+    claimableQuestCount: Int,
+    onClick: () -> Unit
+) {
+    val stepGoal = com.example.howapp.utils.DailyStreakHelper.DAILY_STEP_GOAL
+    val sleepGoal = com.example.howapp.utils.DailyStreakHelper.DAILY_SLEEP_GOAL_MINUTES
+    val stepRatio = (steps.toFloat() / stepGoal).coerceIn(0f, 1f)
+    val sleepRatio = (sleepMinutes.toFloat() / sleepGoal).coerceIn(0f, 1f)
+    val accent = if (goalMetToday) GreenLife else GoldTien
+
+    Surface(
+        modifier = Modifier
+            .padding(horizontal = 16.dp, vertical = 6.dp)
+            .fillMaxWidth()
+            .clickable { onClick() },
+        color = SurfaceDark,
+        shape = RoundedCornerShape(14.dp),
+        border = BorderStroke(1.dp, accent.copy(alpha = if (goalMetToday) 0.55f else 0.25f))
+    ) {
+        Column(Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(
+                        imageVector = if (goalMetToday) Icons.Default.CheckCircle else Icons.Default.LocalFireDepartment,
+                        contentDescription = null,
+                        tint = accent,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Text(
+                        text = if (streakDays > 0) "Chuỗi $streakDays ngày" else "Mục tiêu ngày",
+                        color = Color.White,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+                Text(
+                    text = if (claimableQuestCount > 0) "Nhận $claimableQuestCount thưởng ›" else "Nhật Khoá ›",
+                    color = if (claimableQuestCount > 0) GoldTien else CyanEnergy,
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
+            }
+            Spacer(Modifier.height(8.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        text = "Bước: $steps/$stepGoal",
+                        color = Color.Gray,
+                        fontSize = 9.sp
+                    )
+                    Spacer(Modifier.height(3.dp))
+                    LinearProgressIndicator(
+                        progress = { stepRatio },
+                        modifier = Modifier.fillMaxWidth().height(5.dp).clip(RoundedCornerShape(3.dp)),
+                        color = CyanEnergy,
+                        trackColor = CyanEnergy.copy(alpha = 0.16f)
+                    )
+                }
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        text = "Ngủ: ${sleepMinutes / 60}h${sleepMinutes % 60}p/7h",
+                        color = Color.Gray,
+                        fontSize = 9.sp
+                    )
+                    Spacer(Modifier.height(3.dp))
+                    LinearProgressIndicator(
+                        progress = { sleepRatio },
+                        modifier = Modifier.fillMaxWidth().height(5.dp).clip(RoundedCornerShape(3.dp)),
+                        color = Color(0xFF818CF8),
+                        trackColor = Color(0xFF818CF8).copy(alpha = 0.16f)
+                    )
+                }
+            }
+        }
+    }
+}

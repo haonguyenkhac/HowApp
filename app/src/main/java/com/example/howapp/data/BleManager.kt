@@ -14,7 +14,11 @@ import androidx.core.content.ContextCompat
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import java.security.MessageDigest
+import java.text.SimpleDateFormat
 import java.util.ArrayDeque
+import java.util.Date
+import java.util.Locale
 import java.util.UUID
 
 /**
@@ -68,11 +72,46 @@ class BleManager(
     private val _linkState = MutableStateFlow<BleAuthHandshake.LinkState>(BleAuthHandshake.LinkState.Idle)
     val linkState: StateFlow<BleAuthHandshake.LinkState> = _linkState.asStateFlow()
 
+    private val logLock = Any()
+    private val logDeque = ArrayDeque<String>()
+    private val _bleLogs = MutableStateFlow<List<String>>(emptyList())
+    val bleLogs: StateFlow<List<String>> = _bleLogs.asStateFlow()
+    private val timeFmt = SimpleDateFormat("HH:mm:ss.SSS", Locale.US)
+
     var onDeviceDiscovered: ((BluetoothDevice) -> Unit)? = null
     var onConnectionStateChanged: ((String) -> Unit)? = null
     var onAuthSent: ((String) -> Unit)? = null
     var onBandPacketReceived: ((ByteArray) -> Unit)? = null
     var onDecryptedPacketReceived: ((Int, ByteArray) -> Unit)? = null
+
+    fun isEncryptedSessionReady(): Boolean = sessionCipher != null && activeTxChar != null && bluetoothGatt != null
+
+    fun clearBleLogs() {
+        synchronized(logLock) {
+            logDeque.clear()
+            _bleLogs.value = emptyList()
+        }
+    }
+
+    fun exportBleLogsText(): String = synchronized(logLock) { logDeque.joinToString("\n") }
+
+    private fun appendLog(tag: String, message: String) {
+        val ts = synchronized(timeFmt) { timeFmt.format(Date()) }
+        val line = "[$ts] $tag: $message"
+        synchronized(logLock) {
+            logDeque.addLast(line)
+            while (logDeque.size > MAX_LOG_LINES) {
+                logDeque.pollFirst()
+            }
+            _bleLogs.value = logDeque.toList()
+        }
+        Log.d(TAG, line)
+    }
+
+    private fun hexPreview(bytes: ByteArray, limit: Int = 24): String {
+        val head = bytes.take(limit).joinToString(" ") { "%02X".format(it) }
+        return if (bytes.size > limit) "$head … (${bytes.size}B)" else "$head (${bytes.size}B)"
+    }
 
     private fun hasScanPermission(): Boolean {
         val perm = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
@@ -220,7 +259,9 @@ class BleManager(
             } else {
                 BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT
             }
-            BleAuthHandshake.chunkPayloadForMtu(framed, negotiatedMtu).forEach { chunk ->
+            val chunks = BleAuthHandshake.chunkPayloadForMtu(framed, negotiatedMtu)
+            appendLog("TX", "op=0x${"%02X".format(opcode)} chunks=${chunks.size} ${hexPreview(framed)}")
+            chunks.forEach { chunk ->
                 enqueueOp(GattOp.WriteChar(txChar, chunk, writeType))
             }
             true
@@ -243,7 +284,68 @@ class BleManager(
             encryptedPayload = encrypted,
             id = nextPacketId()
         )
+        appendLog("ENC-TX", "type=$packetType plain=${plaintext.size}B ct=${encrypted.size}B ctr=${cipher.currentTxCounter() - 1}")
         return sendFramedPayload(opcode, wearPacket)
+    }
+
+    fun sendNavigationCueOverBle(nav: GnaviNavigationTracker.NavUpdate): Boolean {
+        if (!isEncryptedSessionReady()) return false
+        val payload = MiWearProtobuf.encodeNavigationCue(
+            targetName = "${nav.targetEmoji} ${nav.targetName}",
+            arrow = nav.arrow,
+            distanceMeters = nav.distanceMeters,
+            etaMinutes = nav.etaMinutes,
+            milestone = nav.milestone.name
+        )
+        return sendEncryptedCommand(MiWearProtobuf.TYPE_NOTIFICATION, payload)
+    }
+
+    /**
+     * Thử nghiệm truyền file `.rpk` dạng mảnh Protobuf (START → CHUNK* → FINISH) qua BLE.
+     * Tự dùng kênh mã hóa AES-CCM nếu phiên đã xác thực; nếu chưa sẽ phát khung thô để test bắt gói.
+     */
+    fun sendExperimentalRpkTransfer(
+        fileName: String,
+        rpkBytes: ByteArray,
+        onProgress: (sentChunks: Int, totalChunks: Int) -> Unit
+    ): Boolean {
+        if (rpkBytes.isEmpty() || activeTxChar == null || bluetoothGatt == null || !hasConnectPermission()) {
+            appendLog("EXP-RPK", "Bỏ qua: chưa có kết nối BLE TX hoặc file rỗng.")
+            return false
+        }
+        val sha256 = MessageDigest.getInstance("SHA-256").digest(rpkBytes)
+        val chunkSize = (negotiatedMtu - 32).coerceIn(64, 180)
+        val totalChunks = (rpkBytes.size + chunkSize - 1) / chunkSize
+        val useEncrypted = sessionCipher != null
+
+        fun dispatch(bytes: ByteArray): Boolean = if (useEncrypted) {
+            sendEncryptedCommand(MiWearProtobuf.TYPE_FILE_TRANSFER, bytes, opcode = OPCODE_FILE)
+        } else {
+            sendFramedPayload(OPCODE_FILE, bytes)
+        }
+
+        appendLog(
+            "EXP-RPK",
+            "START $fileName size=${rpkBytes.size}B chunks=$totalChunks chunkSize=$chunkSize enc=$useEncrypted"
+        )
+        val startProto = MiWearProtobuf.encodeFileTransferStart(fileName, rpkBytes.size, totalChunks, sha256)
+        if (!dispatch(startProto)) return false
+
+        for (idx in 0 until totalChunks) {
+            val from = idx * chunkSize
+            val to = (from + chunkSize).coerceAtMost(rpkBytes.size)
+            val chunkProto = MiWearProtobuf.encodeFileTransferChunk(idx, rpkBytes.copyOfRange(from, to))
+            if (!dispatch(chunkProto)) {
+                appendLog("EXP-RPK", "Lỗi xếp hàng mảnh $idx/$totalChunks")
+                return false
+            }
+            onProgress(idx + 1, totalChunks)
+        }
+
+        val finishProto = MiWearProtobuf.encodeFileTransferFinish(fileName, rpkBytes.size, sha256)
+        val ok = dispatch(finishProto)
+        appendLog("EXP-RPK", "FINISH queued=$ok sha=${sha256.take(4).joinToString("") { "%02X".format(it) }}…")
+        return ok
     }
 
     private fun nextPacketId(): Int {
@@ -426,6 +528,7 @@ class BleManager(
                 if (newState == BluetoothProfile.STATE_CONNECTED) {
                     reconnectAttempt = 0
                     cancelReconnect()
+                    appendLog("GATT", "CONNECTED status=$status transport=$transport")
                     _linkState.value = BleAuthHandshake.LinkState.DiscoveringServices
                     setConnectionPriority(gatt, BluetoothGatt.CONNECTION_PRIORITY_BALANCED)
                     onConnectionStateChanged?.invoke("Đã kết nối GATT — đang kiểm tra dịch vụ Mi Band...")
@@ -433,6 +536,7 @@ class BleManager(
                         runCatching { gatt.discoverServices() }
                     }
                 } else if (newState == BluetoothProfile.STATE_DISCONNECTED) {
+                    appendLog("GATT", "DISCONNECTED status=$status explicit=$explicitDisconnect")
                     clearOpQueue()
                     wipeSessionCrypto()
                     activeTxChar = null
@@ -455,7 +559,7 @@ class BleManager(
                 if (status == BluetoothGatt.GATT_SUCCESS && mtu >= BleAuthHandshake.DEFAULT_MTU) {
                     negotiatedMtu = mtu
                 }
-                Log.i(TAG, "MTU negotiated: $negotiatedMtu (status=$status)")
+                appendLog("MTU", "mtu=$negotiatedMtu status=$status")
                 finishCurrentOp()
             }
 
@@ -570,6 +674,7 @@ class BleManager(
 
     private fun handleIncomingNotification(gatt: BluetoothGatt, charUuid: UUID, raw: ByteArray?) {
         if (raw == null || raw.isEmpty()) return
+        appendLog("RX", "${charUuid.toString().substring(4, 8)} ${hexPreview(raw)}")
         onBandPacketReceived?.invoke(raw)
 
         // Xử lý phản hồi challenge-response HMAC-SHA256 cho đặc tính Auth cũ nếu vòng trả về nonce 16 byte
@@ -839,8 +944,10 @@ class BleManager(
         private const val CONNECT_TIMEOUT_MS = 8_000L
         private const val OP_TIMEOUT_MS = 3_500L
         private const val MAX_RX_BUFFER_BYTES = 4_096
+        private const val MAX_LOG_LINES = 80
         private const val OPCODE_AUTH: Byte = 0x01
         private const val OPCODE_PROTO: Byte = 0x02
+        private const val OPCODE_FILE: Byte = 0x03
 
         private val UUID_XIAOMI_FE95 = UUID.fromString("0000fe95-0000-1000-8000-00805f9b34fb")
         private val UUID_MIWEAR_V2_RX = UUID.fromString("0000005e-0000-1000-8000-00805f9b34fb")

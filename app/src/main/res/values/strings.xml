@@ -5,7 +5,7 @@
     <string name="notif_channel_band_cultivation_name">Cảnh báo Tu Luyện Mi Band</string>
     <string name="notif_channel_band_cultivation_desc">Nhắc Độ Kiếp đột phá và kiểm tra kết nối thông báo tới Mi Band 9.</string>
     <string name="miband_section_title">3. MẶT ĐỒNG HỒ VELA (.RPK)</string>
-    <string name="miband_section_subtitle">Đã đóng gói sẵn .rpk v1.1.0 (24 KB) trong app • Xuất file để nạp qua Notify.</string>
+    <string name="miband_section_subtitle">Đóng gói sẵn .rpk v1.2.0 trong app • Có thanh mục tiêu ngày &amp; ngũ hành.</string>
     <string name="miband_alerts_toggle_title">Cảnh báo GPS &amp; Độ Kiếp</string>
     <string name="miband_alerts_toggle_desc">Bật HowAPP trong Mi Fitness → Thông báo ứng dụng.</string>
     <string name="miband_btn_test_alert">Thử TB</string>
@@ -13,7 +13,8 @@
     <string name="miband_btn_import_sync">Nhận từ vòng</string>
     <string name="miband_btn_copy_payload">Sao chép JSON</string>
     <string name="miband_btn_bridge_info">Cầu nối</string>
-    <string name="miband_btn_export_rpk">Lưu file .rpk (24 KB)</string>
+    <string name="miband_btn_export_rpk">Lưu .rpk</string>
+    <string name="miband_btn_rpk_ble_test">Thử nạp BLE</string>
     <string name="miband_btn_regenerate_token">Đổi mã</string>
     <string name="miband_preview_cd">Xem trước mặt đồng hồ động Mi Band 9 tỉ lệ 192 trên 490</string>
     <string name="miband_import_dialog_title">Nhận từ Mi Band 9</string>
@@ -31,6 +32,7 @@
     <string name="gnavi_btn_open_bluetooth">Mở Bluetooth</string>
     <string name="gnavi_btn_test_nav">Thử chỉ đường</string>
     <string name="gnavi_btn_test_nav_delayed">Thử (khóa 4s)</string>
+    <string name="gnavi_btn_test_vibrate">Thử rung (2 nhịp) qua Mi Fitness</string>
     <string name="gnavi_delivery_note_title">Lưu ý gửi thông báo</string>
     <string name="gnavi_delivery_note_body">BLE trực tiếp hiện chỉ kiểm tra kết nối &amp; pin. Để vòng rung ngay, giữ Mi Fitness chạy, bật HowAPP và tắt \"Chỉ thông báo khi tắt màn hình\".</string>
     <string name="gnavi_map_pin_track">Truy Tung Mi Band</string>

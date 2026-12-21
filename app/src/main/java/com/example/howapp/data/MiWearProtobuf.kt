@@ -23,6 +23,11 @@ object MiWearProtobuf {
     const val TYPE_NOTIFICATION = 7
     const val TYPE_FILE_TRANSFER = 16
 
+    // File transfer commands (thử nghiệm gửi gói .rpk)
+    const val FILE_CMD_START = 1
+    const val FILE_CMD_CHUNK = 2
+    const val FILE_CMD_FINISH = 3
+
     // Field numbers của WearPacket
     const val FIELD_WEAR_TYPE = 1
     const val FIELD_WEAR_ID = 2
@@ -186,6 +191,61 @@ object MiWearProtobuf {
             .writeVarintField(FIELD_WEAR_TYPE, type.toLong())
             .writeVarintField(FIELD_WEAR_ID, id.toLong())
             .writeBytesField(FIELD_WEAR_ENCRYPTED_PAYLOAD, encryptedPayload)
+            .toByteArray()
+    }
+
+    /**
+     * Payload chỉ dẫn dẫn đường gọn gửi qua kênh BLE mã hóa sau khi hoàn tất bắt tay.
+     */
+    fun encodeNavigationCue(
+        targetName: String,
+        arrow: String,
+        distanceMeters: Int,
+        etaMinutes: Int,
+        milestone: String
+    ): ByteArray {
+        return Writer()
+            .writeStringField(1, targetName.take(32))
+            .writeStringField(2, arrow.take(4))
+            .writeVarintField(3, distanceMeters.coerceAtLeast(0).toLong())
+            .writeVarintField(4, etaMinutes.coerceAtLeast(0).toLong())
+            .writeStringField(5, milestone.take(16))
+            .toByteArray()
+    }
+
+    /**
+     * Khung Protobuf thử nghiệm cho quá trình truyền file `.rpk` (START / CHUNK / FINISH).
+     * Lưu ý: cần kiểm chứng mã command / field ID trên firmware Mi Band 9 thật.
+     */
+    fun encodeFileTransferStart(
+        fileName: String,
+        totalBytes: Int,
+        totalChunks: Int,
+        sha256: ByteArray
+    ): ByteArray {
+        return Writer()
+            .writeVarintField(1, FILE_CMD_START.toLong())
+            .writeStringField(2, fileName.take(64))
+            .writeVarintField(3, totalBytes.coerceAtLeast(0).toLong())
+            .writeVarintField(4, totalChunks.coerceAtLeast(0).toLong())
+            .writeBytesField(5, sha256)
+            .toByteArray()
+    }
+
+    fun encodeFileTransferChunk(chunkIndex: Int, chunkData: ByteArray): ByteArray {
+        return Writer()
+            .writeVarintField(1, FILE_CMD_CHUNK.toLong())
+            .writeVarintField(2, chunkIndex.coerceAtLeast(0).toLong())
+            .writeBytesField(3, chunkData)
+            .toByteArray()
+    }
+
+    fun encodeFileTransferFinish(fileName: String, totalBytes: Int, sha256: ByteArray): ByteArray {
+        return Writer()
+            .writeVarintField(1, FILE_CMD_FINISH.toLong())
+            .writeStringField(2, fileName.take(64))
+            .writeVarintField(3, totalBytes.coerceAtLeast(0).toLong())
+            .writeBytesField(4, sha256)
             .toByteArray()
     }
 

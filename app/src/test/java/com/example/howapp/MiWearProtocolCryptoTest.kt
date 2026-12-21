@@ -171,6 +171,28 @@ class MiWearProtocolCryptoTest {
         assertNull(MiWearProtobuf.decodeFields(hex("80")))
     }
 
+    @Test
+    fun navigationAndFileTransferProtobufRoundTrip() {
+        val navBytes = MiWearProtobuf.encodeNavigationCue(
+            targetName = "⛩ Linh Tuyền",
+            arrow = "↗",
+            distanceMeters = 65,
+            etaMinutes = 1,
+            milestone = "APPROACHING"
+        )
+        val navFields = MiWearProtobuf.decodeFields(navBytes)
+        assertNotNull(navFields)
+        assertEquals(5, navFields!!.size)
+
+        val sha = ByteArray(32) { it.toByte() }
+        val start = MiWearProtobuf.encodeFileTransferStart("howapp_miband9.rpk", 25000, 140, sha)
+        val chunk = MiWearProtobuf.encodeFileTransferChunk(0, ByteArray(10) { 0x42 })
+        val finish = MiWearProtobuf.encodeFileTransferFinish("howapp_miband9.rpk", 25000, sha)
+        assertEquals(5, MiWearProtobuf.decodeFields(start)?.size)
+        assertEquals(3, MiWearProtobuf.decodeFields(chunk)?.size)
+        assertEquals(4, MiWearProtobuf.decodeFields(finish)?.size)
+    }
+
     private fun hex(s: String): ByteArray {
         val clean = s.replace(" ", "")
         return ByteArray(clean.length / 2) { i ->

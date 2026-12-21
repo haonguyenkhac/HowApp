@@ -213,6 +213,17 @@ fun TabTuLuyen(
         }
 
         item {
+            DailyStreakCard(
+                streakDays = uiState.dailyStreakDays,
+                steps = uiState.steps,
+                sleepMinutes = uiState.sleepMinutes,
+                goalMetToday = uiState.dailyGoalMetToday,
+                claimableQuestCount = claimableQuestCount,
+                onClick = onQuestClick
+            )
+        }
+
+        item {
             if (uiState.stressLevel > 70) {
                 val context = androidx.compose.ui.platform.LocalContext.current
                 LaunchedEffect(Unit) {

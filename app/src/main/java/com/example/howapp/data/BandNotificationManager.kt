@@ -254,6 +254,30 @@ object BandNotificationManager {
     }
 
     /**
+     * Gửi thông báo kiểm tra rung (hai nhịp rõ ràng) qua Mi Fitness để người dùng
+     * phân biệt dễ dàng với cảnh báo dẫn đường thông thường.
+     */
+    fun sendVibrationAlertCheck(context: Context, bandName: String): SendResult {
+        val status = diagnoseChannel(context, CHANNEL_GPS_ALERTS)
+        if (status !is SendResult.Sent) return status
+        val label = bandName.ifBlank { "Mi Band 9" }
+        val newId = rotateTestAlertId(context)
+        val posted = post(
+            context = context,
+            channelId = CHANNEL_GPS_ALERTS,
+            notificationId = newId,
+            title = "⚡ Kiểm tra rung • $label",
+            body = "Nếu vòng rung 2 nhịp, Mi Fitness đang chuyển tiếp tốt từ HowAPP!",
+            targetTab = TAB_CULTIVATION,
+            onlyAlertOnce = false,
+            category = NotificationCompat.CATEGORY_MESSAGE,
+            priority = NotificationCompat.PRIORITY_HIGH,
+            vibrationPattern = longArrayOf(0L, 220L, 120L, 220L)
+        )
+        return if (posted) SendResult.Sent else SendResult.BlockedBySystem
+    }
+
+    /**
      * Hẹn giờ gửi thử sau vài giây để người dùng kịp khóa màn hình điện thoại
      * (tránh bị Mi Fitness chặn bởi tùy chọn mặc định "Chỉ thông báo khi tắt màn hình").
      */
@@ -348,7 +372,8 @@ object BandNotificationManager {
         targetTab: Int,
         onlyAlertOnce: Boolean = false,
         category: String = NotificationCompat.CATEGORY_MESSAGE,
-        priority: Int = NotificationCompat.PRIORITY_HIGH
+        priority: Int = NotificationCompat.PRIORITY_HIGH,
+        vibrationPattern: LongArray? = null
     ): Boolean {
         return runCatching {
             ensureChannels(context)
@@ -378,7 +403,11 @@ object BandNotificationManager {
                 .setContentIntent(pendingIntent)
 
             if (!onlyAlertOnce) {
-                builder.setDefaults(NotificationCompat.DEFAULT_VIBRATE or NotificationCompat.DEFAULT_LIGHTS)
+                if (vibrationPattern != null) {
+                    builder.setVibrate(vibrationPattern)
+                } else {
+                    builder.setDefaults(NotificationCompat.DEFAULT_VIBRATE or NotificationCompat.DEFAULT_LIGHTS)
+                }
             }
 
             val manager = context.getSystemService(NotificationManager::class.java) ?: return@runCatching false

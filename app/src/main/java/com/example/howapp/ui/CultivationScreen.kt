@@ -83,6 +83,10 @@ fun CultivationScreen(viewModel: CultivationViewModel, mapViewModel: MapViewMode
         )
     }
 
+    LaunchedEffect(mapUiState.activeNavUpdate, uiState.isBleEncrypted) {
+        viewModel.pushNavigationOverBleIfReady(mapUiState.activeNavUpdate)
+    }
+
     val notifContext = androidx.compose.ui.platform.LocalContext.current
     LaunchedEffect(uiState.showBreakthrough, uiState.level) {
         if (uiState.showBreakthrough) {

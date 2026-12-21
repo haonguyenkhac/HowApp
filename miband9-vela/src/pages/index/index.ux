@@ -8,12 +8,16 @@
     <div class="realm-ring" style="border-color: {{accent}}; background-color: {{bgTint}}">
       <text class="level" style="color: {{secondary}}">C.{{level}}</text>
       <text class="major">{{majorRealm}}</text>
+      <text class="qi-tag" style="color: {{qiColor}}">{{qiLabel}}</text>
       <text class="exp-text" style="color: {{accent}}">{{expPercent}}%</text>
       <text class="breakthrough" if="{{breakthroughReady}}">ĐỘ KIẾP</text>
     </div>
 
     <div class="metrics">
       <text class="metric-main">{{displaySteps}} bước</text>
+      <div class="step-track">
+        <div class="step-fill" style="width: {{stepBarPx}}px; background-color: {{accent}}"></div>
+      </div>
       <text class="metric-sub">HR {{hrText}} • O2 {{spo2Text}}</text>
       <text class="metric-hint" if="{{meditating}}">{{stillHint}} • {{meditationMinText}}p</text>
     </div>
@@ -48,6 +52,7 @@ import {
   isYangHour,
   pathPalette,
   milestoneStyle,
+  qiBadge,
   sanitizeArrow,
   recordSensorSteps,
   recordHeartRate,
@@ -72,9 +77,12 @@ export default {
     bgTint: '#1E1A08',
     level: 1,
     majorRealm: 'Luyện Khí',
+    qiLabel: 'THỔ',
+    qiColor: '#FACC15',
     expPercent: 0,
     breakthroughReady: false,
     displaySteps: 0,
+    stepBarPx: 0,
     hrText: '--',
     spo2Text: '--',
     hasNav: false,
@@ -250,14 +258,18 @@ export default {
     const s = this.state
     const pal = pathPalette(s.path)
     const parts = getRealmParts(s.level)
+    const qi = qiBadge(s.dominantQi)
     this.accent = pal.accent
     this.secondary = pal.secondary
     this.bgTint = pal.bgTint
     this.level = s.level
     this.majorRealm = parts.major
+    this.qiLabel = qi.label
+    this.qiColor = qi.color
     this.expPercent = Math.min(100, Math.max(0, Math.floor((s.totalExp / Math.max(1, s.expGoal)) * 100)))
     this.breakthroughReady = Boolean(s.breakthroughReady)
     this.displaySteps = s.syncedSteps + s.pendingDeltaSteps
+    this.stepBarPx = Math.min(132, Math.max(0, Math.round((this.displaySteps / 3000) * 132)))
     this.hrText = s.heartRate > 0 ? String(s.heartRate) : '--'
     this.spo2Text = s.spo2 > 0 ? `${s.spo2}%` : '--'
     this.meditationMinText = String(Math.floor(s.pendingMeditationSec / 60))
