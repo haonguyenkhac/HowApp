@@ -24,6 +24,15 @@ object BleAuthHandshake {
     private const val BASE_RECONNECT_DELAY_MS = 2_000L
     private const val MAX_RECONNECT_DELAY_MS = 30_000L
     private const val HMAC_ALGORITHM = "HmacSHA256"
+    private const val MIWEAR_AUTH_INFO = "miwear-auth"
+    private const val MIWEAR_OKM_LENGTH = 64
+
+    data class SessionKeys(
+        val decKey: ByteArray,
+        val encKey: ByteArray,
+        val decNonce: ByteArray,
+        val encNonce: ByteArray
+    )
 
     sealed class LinkState {
         data object Idle : LinkState()
@@ -31,7 +40,13 @@ object BleAuthHandshake {
         data object DiscoveringServices : LinkState()
         data object NegotiatingMtu : LinkState()
         data object Authenticating : LinkState()
-        data class Authenticated(val protocol: String, val keyValid: Boolean, val mtu: Int) : LinkState()
+        data class Handshaking(val step: String) : LinkState()
+        data class Authenticated(
+            val protocol: String,
+            val keyValid: Boolean,
+            val mtu: Int,
+            val encrypted: Boolean = false
+        ) : LinkState()
         data class Reconnecting(val attempt: Int, val delayMs: Long, val reason: String) : LinkState()
         data class Failed(val reason: String) : LinkState()
     }
@@ -92,6 +107,82 @@ object BleAuthHandshake {
         if (authKey16.size != AUTH_KEY_LENGTH || receivedProof.isEmpty()) return false
         val expected = deriveSessionProof(authKey16, appNonce, bandNonce)
         return MessageDigest.isEqual(expected, receivedProof)
+    }
+
+    /**
+     * Dẫn xuất bộ khóa phiên MiWear V2 / Vela-v5 theo chuẩn RFC 5869 HKDF-Expand:
+     *   hmacKey = HMAC-SHA256(key = phoneNonce || watchNonce, msg = authKey16)
+     *   OKM     = HKDF-Expand(prk = hmacKey, info = "miwear-auth", length = 64)
+     *   decKey  = OKM[0..15], encKey = OKM[16..31], decNonce = OKM[32..35], encNonce = OKM[36..39]
+     */
+    fun deriveMiWearSessionKeys(
+        authKey16: ByteArray,
+        phoneNonce: ByteArray,
+        watchNonce: ByteArray
+    ): SessionKeys {
+        require(authKey16.size == AUTH_KEY_LENGTH) { "Auth Key must be 16 bytes" }
+        require(phoneNonce.isNotEmpty() && watchNonce.isNotEmpty()) { "Nonces must not be empty" }
+        val salt = phoneNonce + watchNonce
+        val mac = Mac.getInstance(HMAC_ALGORITHM)
+        mac.init(SecretKeySpec(salt, HMAC_ALGORITHM))
+        val hmacKey = mac.doFinal(authKey16)
+        val okm = hkdfExpand(hmacKey, MIWEAR_AUTH_INFO.toByteArray(Charsets.UTF_8), MIWEAR_OKM_LENGTH)
+        return SessionKeys(
+            decKey = okm.copyOfRange(0, 16),
+            encKey = okm.copyOfRange(16, 32),
+            decNonce = okm.copyOfRange(32, 36),
+            encNonce = okm.copyOfRange(36, 40)
+        )
+    }
+
+    /**
+     * Chữ ký đối chiếu từ đồng hồ trong bước `AuthDeviceVerify`:
+     *   HMAC-SHA256(key = decKey, msg = watchNonce || phoneNonce)
+     */
+    fun computeDeviceVerifySign(
+        decKey16: ByteArray,
+        phoneNonce: ByteArray,
+        watchNonce: ByteArray
+    ): ByteArray {
+        val mac = Mac.getInstance(HMAC_ALGORITHM)
+        mac.init(SecretKeySpec(decKey16, HMAC_ALGORITHM))
+        mac.update(watchNonce)
+        mac.update(phoneNonce)
+        return mac.doFinal()
+    }
+
+    fun verifyDeviceVerifySign(
+        decKey16: ByteArray,
+        phoneNonce: ByteArray,
+        watchNonce: ByteArray,
+        receivedSign: ByteArray
+    ): Boolean {
+        if (decKey16.size != AUTH_KEY_LENGTH) return false
+        if (receivedSign.size != 32 && receivedSign.size != 16) return false
+        val expected = computeDeviceVerifySign(decKey16, phoneNonce, watchNonce)
+        return MessageDigest.isEqual(expected.copyOfRange(0, receivedSign.size), receivedSign)
+    }
+
+    fun hkdfExpand(prk: ByteArray, info: ByteArray, length: Int): ByteArray {
+        require(length in 1..(255 * 32)) { "Invalid HKDF output length: $length" }
+        val okm = ByteArray(length)
+        var t = ByteArray(0)
+        var offset = 0
+        var counter = 1
+        val mac = Mac.getInstance(HMAC_ALGORITHM)
+        mac.init(SecretKeySpec(prk, HMAC_ALGORITHM))
+        while (offset < length) {
+            mac.reset()
+            if (t.isNotEmpty()) mac.update(t)
+            if (info.isNotEmpty()) mac.update(info)
+            mac.update(counter.toByte())
+            t = mac.doFinal()
+            val copyLen = (length - offset).coerceAtMost(t.size)
+            t.copyInto(okm, destinationOffset = offset, startIndex = 0, endIndex = copyLen)
+            offset += copyLen
+            counter += 1
+        }
+        return okm
     }
 
     /**

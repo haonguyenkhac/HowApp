@@ -410,12 +410,15 @@ fun GnaviConnectionPanel(
                         }
 
                         val statusColor = when {
-                            uiState.connectionState.startsWith("Đã kết nối") ||
+                            uiState.connectionState.startsWith("Đã xác thực") ||
+                                uiState.connectionState.startsWith("Đã kết nối") ||
                                 uiState.connectionState.startsWith("Đang kết nối trên máy") ||
                                 uiState.connectionState.startsWith("Đã liên kết") ||
                                 uiState.connectionState.startsWith("Đã ghép đôi") -> GreenLife
                             uiState.connectionState.startsWith("Lỗi") ||
-                                uiState.connectionState.startsWith("Thiếu") -> RedBlood
+                                uiState.connectionState.startsWith("Thiếu") ||
+                                uiState.connectionState.startsWith("Chữ ký") ||
+                                uiState.connectionState.startsWith("Vòng tay từ chối") -> RedBlood
                             else -> GoldTien
                         }
                         Text(

@@ -38,6 +38,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.FileDownload
 import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.Refresh
@@ -135,6 +136,32 @@ fun MiBand9CompanionSection(
             Toast.makeText(context, "Chưa có quyền gửi thông báo sang Mi Band 9.", Toast.LENGTH_SHORT).show()
         }
         pendingActionAfterPerm = null
+    }
+
+    val exportRpkLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/octet-stream")
+    ) { uri ->
+        if (uri != null) {
+            runCatching {
+                context.assets.open("howapp_miband9.rpk").use { input ->
+                    context.contentResolver.openOutputStream(uri)?.use { output ->
+                        input.copyTo(output)
+                    } ?: error("Không mở được nơi lưu file")
+                }
+            }.onSuccess {
+                Toast.makeText(
+                    context,
+                    "Đã lưu howapp_miband9_v1.1.0.rpk! Mở bằng Notify for Xiaomi để cài vào vòng.",
+                    Toast.LENGTH_LONG
+                ).show()
+            }.onFailure { err ->
+                Toast.makeText(
+                    context,
+                    "Lỗi xuất .rpk: ${err.message ?: "không rõ"}",
+                    Toast.LENGTH_LONG
+                ).show()
+            }
+        }
     }
 
     val lastSyncLabel = remember(uiState.watchLastSyncMs) {
@@ -334,6 +361,33 @@ fun MiBand9CompanionSection(
             }
 
             Spacer(Modifier.height(8.dp))
+            OutlinedButton(
+                onClick = {
+                    runCatching {
+                        exportRpkLauncher.launch("howapp_miband9_v1.1.0.rpk")
+                    }.onFailure {
+                        Toast.makeText(context, "Không mở được trình lưu file.", Toast.LENGTH_SHORT).show()
+                    }
+                },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp)
+                    .testTag("miband_export_rpk_button"),
+                border = BorderStroke(1.dp, CyanEnergy.copy(alpha = 0.7f))
+            ) {
+                Icon(Icons.Default.FileDownload, contentDescription = null, tint = CyanEnergy, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(6.dp))
+                Text(
+                    text = stringResource(R.string.miband_btn_export_rpk),
+                    color = CyanEnergy,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+
+            Spacer(Modifier.height(8.dp))
             Text(
                 text = "Đồng bộ gần nhất: ${lastSyncLabel ?: stringResource(R.string.miband_never_synced)}",
                 color = ChaosColor.copy(alpha = 0.65f),
@@ -463,7 +517,7 @@ fun MiBand9CompanionSection(
                         }
                     }
                     Text(
-                        text = "Mã nguồn mini-app cho Mi Band 9 nằm trong thư mục miband9-vela/ của dự án (build ra .rpk bằng Xiaomi AIoT-IDE).",
+                        text = "Bản .rpk v1.1.0 (24 KB, đã ký) được tích hợp sẵn trong app — bấm \"Lưu file .rpk\" để lấy ngay trên điện thoại (hoặc lấy ở miband9-vela/dist/ khi xuất dự án). Mã nguồn nằm tại miband9-vela/.",
                         fontSize = 10.sp
                     )
                 }

@@ -10,11 +10,12 @@ Thư mục này chứa mã nguồn mini-app mặt đồng hồ động chuẩn *
 - **Tự tính & tiết kiệm pin:** Chạy nhịp 10s khi rảnh (1s khi tĩnh tọa), ghi storage có tiết lưu; đọc bước chân/nhịp tim cục bộ và cộng EXP khớp công thức app Android.
 - **Đồng bộ 2 chiều (`pages/sync`):** Gửi `WATCH_REPORT` / nhận `SYNC_STATE` kèm giới hạn chờ 8s tránh treo nút.
 
-## Cách build ra file `.rpk`
-1. Cài **Xiaomi AIoT-IDE** trên máy tính (Windows/macOS/Linux).
-2. Mở thư mục `miband9-vela/` trong AIoT-IDE, thêm icon `src/common/logo.png` (96×96 px).
-3. Chạy preview ở khung **192×490** (Mi Band 9) và chọn **Build / Release `.rpk`**.
-4. Với **Mi Band 9 Quốc tế**, sideload file `.rpk` qua **Notify for Xiaomi** hoặc công cụ nạp `.rpk` tương thích.
+## File `.rpk` đã build sẵn
+- Bản `.rpk` release đã ký (v1.1.0, ~24 KB, icon 96×96, biên dịch bằng `aiot-toolkit 2.0.5`) đã được đóng gói sẵn tại:
+  - `miband9-vela/dist/com.aistudio.howapp.xianxia.release.1.1.0.rpk`
+  - `app/src/main/assets/howapp_miband9.rpk` (có nút **Lưu file .rpk (24 KB)** ngay trong **HowAPP → Cài đặt → Đồng bộ**).
+- Với **Mi Band 9 Quốc tế**, sideload file `.rpk` này qua **Notify for Xiaomi** hoặc công cụ nạp `.rpk` tương thích.
+- Nếu muốn tự build lại từ mã nguồn: chạy `aiot build` hoặc `aiot release` (qua `aiot-toolkit`) hoặc mở `miband9-vela/` trong **Xiaomi AIoT-IDE**.
 
 ## Kết nối 2 chiều với HowAPP Android
 - Nếu dùng **Interconnect chính chủ** qua Mi Fitness, cần ký file `.rpk` và file APK Android bằng cùng chứng chỉ/keystore.

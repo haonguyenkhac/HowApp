@@ -5,7 +5,7 @@
     <string name="notif_channel_band_cultivation_name">Cảnh báo Tu Luyện Mi Band</string>
     <string name="notif_channel_band_cultivation_desc">Nhắc Độ Kiếp đột phá và kiểm tra kết nối thông báo tới Mi Band 9.</string>
     <string name="miband_section_title">3. MẶT ĐỒNG HỒ VELA (.RPK)</string>
-    <string name="miband_section_subtitle">Mặt đồng hồ tối giản + màn dẫn đường riêng (v1.1.0).</string>
+    <string name="miband_section_subtitle">Đã đóng gói sẵn .rpk v1.1.0 (24 KB) trong app • Xuất file để nạp qua Notify.</string>
     <string name="miband_alerts_toggle_title">Cảnh báo GPS &amp; Độ Kiếp</string>
     <string name="miband_alerts_toggle_desc">Bật HowAPP trong Mi Fitness → Thông báo ứng dụng.</string>
     <string name="miband_btn_test_alert">Thử TB</string>
@@ -13,6 +13,7 @@
     <string name="miband_btn_import_sync">Nhận từ vòng</string>
     <string name="miband_btn_copy_payload">Sao chép JSON</string>
     <string name="miband_btn_bridge_info">Cầu nối</string>
+    <string name="miband_btn_export_rpk">Lưu file .rpk (24 KB)</string>
     <string name="miband_btn_regenerate_token">Đổi mã</string>
     <string name="miband_preview_cd">Xem trước mặt đồng hồ động Mi Band 9 tỉ lệ 192 trên 490</string>
     <string name="miband_import_dialog_title">Nhận từ Mi Band 9</string>

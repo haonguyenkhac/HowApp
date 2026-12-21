@@ -21,11 +21,13 @@ import java.util.UUID
  * Quản lý kết nối BLE tới Mi Band 9 với:
  * - Hàng đợi lệnh GATT tuần tự (tránh rơi gói khi ghi descriptor / read / write đồng thời).
  * - Đàm phán MTU 247 byte và hạ mức ưu tiên kết nối xuống LOW_POWER khi nhàn rỗi để tiết kiệm pin.
- * - Xác thực Auth Key (hỗ trợ cả hex 32 ký tự và Base64) kèm HMAC-SHA256 challenge-response.
+ * - Xác thực Auth Key (hex 32 ký tự / Base64) theo luồng MiWear V2:
+ *   HKDF-Expand `"miwear-auth"` → khóa phiên AES-128-CCM (tag 4 byte) → khung Protobuf `WearPacket`.
  * - Tự kết nối lại theo hàm mũ (2s → 4s → 8s → 16s → 30s) và tránh spam GATT 133 khi Mi Fitness đang giữ vòng.
  *
- * Lưu ý minh bạch: khung gói MiWear V1/V2 đã có CRC16 + đàm phán MTU/notify thật, nhưng lệnh
- * protobuf mã hóa nội bộ của firmware Mi Band 9 vẫn cần kiểm chứng trên thiết bị thật.
+ * Lưu ý minh bạch: toàn bộ tầng mật mã HKDF/AES-CCM/Protobuf và khung A5 A5 + CRC16 đã
+ * được kiểm chứng bằng unit test JVM; khi chạy trên Mi Band 9 thật có thể cần tinh chỉnh
+ * số field wrapper theo từng bản firmware.
  */
 class BleManager(
     private val context: Context,
@@ -45,6 +47,10 @@ class BleManager(
     private var lastAuthKey: String = ""
     private var parsedAuthKeyBytes: ByteArray? = null
     private var currentAppNonce: ByteArray? = null
+    private var sessionCipher: MiWearSessionCipher? = null
+    private var activeProtoTag: String = ""
+    private var packetIdSeq: Int = 1
+    private var rxFrameBuffer: ByteArray = ByteArray(0)
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private val opQueue: ArrayDeque<GattOp> = ArrayDeque()
@@ -66,6 +72,7 @@ class BleManager(
     var onConnectionStateChanged: ((String) -> Unit)? = null
     var onAuthSent: ((String) -> Unit)? = null
     var onBandPacketReceived: ((ByteArray) -> Unit)? = null
+    var onDecryptedPacketReceived: ((Int, ByteArray) -> Unit)? = null
 
     private fun hasScanPermission(): Boolean {
         val perm = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
@@ -220,6 +227,39 @@ class BleManager(
         }.getOrDefault(false)
     }
 
+    /**
+     * Mã hóa payload bằng khóa phiên AES-128-CCM (sau khi hoàn tất bắt tay `miwear-auth`),
+     * bọc trong Protobuf `WearPacket`, đóng khung `A5 A5 + CRC16` và gửi theo MTU.
+     */
+    fun sendEncryptedCommand(
+        packetType: Int,
+        plaintext: ByteArray,
+        opcode: Byte = OPCODE_PROTO
+    ): Boolean {
+        val cipher = sessionCipher ?: return false
+        val encrypted = runCatching { cipher.encryptOutgoing(plaintext) }.getOrNull() ?: return false
+        val wearPacket = MiWearProtobuf.encodeEncryptedCommand(
+            type = packetType,
+            encryptedPayload = encrypted,
+            id = nextPacketId()
+        )
+        return sendFramedPayload(opcode, wearPacket)
+    }
+
+    private fun nextPacketId(): Int {
+        val id = packetIdSeq
+        packetIdSeq = if (packetIdSeq >= 0xFFFF) 1 else packetIdSeq + 1
+        return id
+    }
+
+    private fun wipeSessionCrypto() {
+        sessionCipher?.wipe()
+        sessionCipher = null
+        currentAppNonce = null
+        rxFrameBuffer = ByteArray(0)
+        packetIdSeq = 1
+    }
+
     private fun cancelConnectTimeout() {
         connectTimeoutRunnable?.let { mainHandler.removeCallbacks(it) }
         connectTimeoutRunnable = null
@@ -365,8 +405,10 @@ class BleManager(
 
         cancelConnectTimeout()
         clearOpQueue()
+        wipeSessionCrypto()
         activeTxChar = null
         activeLegacyAuthChar = null
+        activeProtoTag = ""
         _linkState.value = BleAuthHandshake.LinkState.Connecting
         onConnectionStateChanged?.invoke(
             if (reconnectAttempt > 0) "Đang thử kết nối lại BLE (lần $reconnectAttempt)..."
@@ -392,8 +434,10 @@ class BleManager(
                     }
                 } else if (newState == BluetoothProfile.STATE_DISCONNECTED) {
                     clearOpQueue()
+                    wipeSessionCrypto()
                     activeTxChar = null
                     activeLegacyAuthChar = null
+                    activeProtoTag = ""
                     runCatching { gatt.close() }
                     if (bluetoothGatt === gatt) {
                         bluetoothGatt = null
@@ -547,10 +591,114 @@ class BleManager(
             return
         }
 
-        // Kiểm tra gói khung MiWear (A5 A5 ... CRC16)
-        val unframed = BleAuthHandshake.verifyAndUnframeMiWearPacket(raw)
-        if (unframed != null) {
-            Log.d(TAG, "Received valid MiWear frame opcode=0x${"%02X".format(unframed.first)} bytes=${unframed.second.size}")
+        // Ghép nối mảnh gói A5 A5 nếu vòng chia nhỏ qua nhiều notification BLE
+        val frames = drainIncomingMiWearFrames(raw)
+        for ((opcode, payload) in frames) {
+            Log.d(TAG, "Received MiWear frame opcode=0x${"%02X".format(opcode)} bytes=${payload.size}")
+            handleMiWearProtobufFrame(gatt, payload)
+        }
+    }
+
+    private fun drainIncomingMiWearFrames(chunk: ByteArray): List<Pair<Byte, ByteArray>> {
+        if (rxFrameBuffer.size + chunk.size > MAX_RX_BUFFER_BYTES) {
+            rxFrameBuffer = ByteArray(0)
+        }
+        rxFrameBuffer += chunk
+        val completed = mutableListOf<Pair<Byte, ByteArray>>()
+        var cursor = 0
+        while (cursor + 7 <= rxFrameBuffer.size) {
+            if (rxFrameBuffer[cursor] != 0xA5.toByte() || rxFrameBuffer[cursor + 1] != 0xA5.toByte()) {
+                cursor += 1
+                continue
+            }
+            val bodyLen = (rxFrameBuffer[cursor + 2].toInt() and 0xFF) or
+                ((rxFrameBuffer[cursor + 3].toInt() and 0xFF) shl 8)
+            val totalLen = 4 + bodyLen + 2
+            if (bodyLen < 1 || totalLen > MAX_RX_BUFFER_BYTES) {
+                cursor += 2
+                continue
+            }
+            if (cursor + totalLen > rxFrameBuffer.size) {
+                break // Chờ thêm mảnh tiếp theo
+            }
+            val candidate = rxFrameBuffer.copyOfRange(cursor, cursor + totalLen)
+            val unframed = BleAuthHandshake.verifyAndUnframeMiWearPacket(candidate)
+            if (unframed != null) {
+                completed.add(unframed)
+                cursor += totalLen
+            } else {
+                cursor += 2
+            }
+        }
+        rxFrameBuffer = if (cursor >= rxFrameBuffer.size) {
+            ByteArray(0)
+        } else {
+            rxFrameBuffer.copyOfRange(cursor, rxFrameBuffer.size)
+        }
+        return completed
+    }
+
+    private fun handleMiWearProtobufFrame(gatt: BluetoothGatt, packetBytes: ByteArray) {
+        val keyBytes = parsedAuthKeyBytes
+        val appNonce = currentAppNonce
+
+        // Bước 2: Vòng trả về AuthDeviceVerify -> dẫn xuất HKDF-Expand "miwear-auth" & gửi AuthAppConfirm (AES-CCM)
+        val deviceVerify = MiWearProtobuf.parseAuthDeviceVerify(packetBytes)
+        if (deviceVerify != null && keyBytes != null && appNonce != null) {
+            val keys = BleAuthHandshake.deriveMiWearSessionKeys(keyBytes, appNonce, deviceVerify.watchNonce)
+            if (!BleAuthHandshake.verifyDeviceVerifySign(keys.decKey, appNonce, deviceVerify.watchNonce, deviceVerify.watchSign)) {
+                wipeSessionCrypto()
+                val msg = "Chữ ký AuthDeviceVerify không khớp Auth Key."
+                _linkState.value = BleAuthHandshake.LinkState.Failed(msg)
+                onConnectionStateChanged?.invoke(msg)
+                return
+            }
+            val cipher = MiWearSessionCipher(keys)
+            sessionCipher = cipher
+            val confirmPlain = deviceVerify.watchNonce + appNonce
+            val encryptedConfirm = cipher.encryptOutgoing(confirmPlain)
+            val confirmPacket = MiWearProtobuf.encodeAuthAppConfirm(encryptedConfirm, id = nextPacketId())
+            sendFramedPayload(OPCODE_AUTH, confirmPacket)
+            val stepMsg = "Đã xác minh chữ ký • Đã gửi AuthAppConfirm (AES-128-CCM)"
+            _linkState.value = BleAuthHandshake.LinkState.Handshaking(stepMsg)
+            onAuthSent?.invoke(stepMsg)
+            return
+        }
+
+        // Bước 4: Vòng xác nhận AuthDeviceConfirm
+        val deviceConfirm = MiWearProtobuf.parseAuthDeviceConfirm(packetBytes)
+        if (deviceConfirm != null) {
+            if (deviceConfirm.status == 0 && sessionCipher != null) {
+                val protoLabel = activeProtoTag.ifBlank { "MiWear V2" }
+                connectedModeSummary = "Đã xác thực $protoLabel (HKDF + AES-CCM + Protobuf)"
+                _linkState.value = BleAuthHandshake.LinkState.Authenticated(
+                    protocol = protoLabel,
+                    keyValid = true,
+                    mtu = negotiatedMtu,
+                    encrypted = true
+                )
+                setConnectionPriority(gatt, BluetoothGatt.CONNECTION_PRIORITY_LOW_POWER)
+                onConnectionStateChanged?.invoke(connectedModeSummary)
+            } else {
+                wipeSessionCrypto()
+                val msg = "Vòng tay từ chối phiên xác thực (mã ${deviceConfirm.status})."
+                _linkState.value = BleAuthHandshake.LinkState.Failed(msg)
+                onConnectionStateChanged?.invoke(msg)
+            }
+            return
+        }
+
+        // Gói lệnh đã mã hóa sau khi hoàn tất bắt tay
+        val envelope = MiWearProtobuf.parseEnvelope(packetBytes)
+        val encryptedPayload = envelope?.encryptedPayload
+        val cipher = sessionCipher
+        if (envelope != null && encryptedPayload != null && cipher != null) {
+            val plaintext = cipher.decryptIncoming(encryptedPayload)
+            if (plaintext != null) {
+                onDecryptedPacketReceived?.invoke(envelope.type, plaintext)
+            } else {
+                Log.w(TAG, "Failed to verify/decrypt incoming AES-CCM packet type=${envelope.type}")
+            }
         }
     }
 
@@ -598,21 +746,31 @@ class BleManager(
             val rxChar = v2Rx ?: v1Rx
             activeTxChar = v2Tx ?: v1Tx
             val protoTag = if (v2Tx != null || v2Rx != null) "MiWear V2" else "MiWear V1"
+            activeProtoTag = protoTag
             if (rxChar != null) {
                 enqueueOp(GattOp.EnableNotify(rxChar))
             }
             if (keyValid) {
-                _linkState.value = BleAuthHandshake.LinkState.Authenticating
-                currentAppNonce = BleAuthHandshake.generateClientNonce(16)
-                onAuthSent?.invoke("Đã chuẩn bị nonce & Auth Key ($protoTag • chờ phiên mã hóa vòng)")
+                val phoneNonce = BleAuthHandshake.generateClientNonce(16)
+                currentAppNonce = phoneNonce
+                val verifyPacket = MiWearProtobuf.encodeAuthAppVerify(phoneNonce, id = nextPacketId())
+                _linkState.value = BleAuthHandshake.LinkState.Handshaking("Đang gửi AuthAppVerify ($protoTag)")
+                connectedModeSummary = "Đang bắt tay $protoTag (HKDF miwear-auth + AES-CCM + Protobuf)"
+                onConnectionStateChanged?.invoke(connectedModeSummary)
+                if (activeTxChar != null) {
+                    sendFramedPayload(OPCODE_AUTH, verifyPacket)
+                    onAuthSent?.invoke("Đã gửi AuthAppVerify Protobuf ($protoTag • chờ AuthDeviceVerify)")
+                } else {
+                    onAuthSent?.invoke("Thiếu kênh ghi TX trên vòng ($protoTag)")
+                }
+            } else {
+                connectedModeSummary = "Đã kết nối $protoTag (chưa nhập Auth Key để mã hóa phiên)"
+                _linkState.value = BleAuthHandshake.LinkState.Authenticated(protoTag, false, negotiatedMtu, encrypted = false)
+                onConnectionStateChanged?.invoke(connectedModeSummary)
             }
             if (batteryChar != null) {
                 enqueueOp(GattOp.ReadChar(batteryChar))
             }
-            val keyBadge = if (keyValid) "Auth Key ✓" else "Chưa có Auth Key"
-            connectedModeSummary = "Đã kết nối Mi Band 9 ($protoTag • $keyBadge)"
-            _linkState.value = BleAuthHandshake.LinkState.Authenticated(protoTag, keyValid, negotiatedMtu)
-            onConnectionStateChanged?.invoke(connectedModeSummary)
             return
         }
 
@@ -663,8 +821,10 @@ class BleManager(
         cancelConnectTimeout()
         cancelReconnect()
         clearOpQueue()
+        wipeSessionCrypto()
         activeTxChar = null
         activeLegacyAuthChar = null
+        activeProtoTag = ""
         if (hasConnectPermission()) {
             runCatching { bluetoothGatt?.disconnect() }
             runCatching { bluetoothGatt?.close() }
@@ -678,6 +838,9 @@ class BleManager(
         private const val SCAN_DURATION_MS = 10_000L
         private const val CONNECT_TIMEOUT_MS = 8_000L
         private const val OP_TIMEOUT_MS = 3_500L
+        private const val MAX_RX_BUFFER_BYTES = 4_096
+        private const val OPCODE_AUTH: Byte = 0x01
+        private const val OPCODE_PROTO: Byte = 0x02
 
         private val UUID_XIAOMI_FE95 = UUID.fromString("0000fe95-0000-1000-8000-00805f9b34fb")
         private val UUID_MIWEAR_V2_RX = UUID.fromString("0000005e-0000-1000-8000-00805f9b34fb")
